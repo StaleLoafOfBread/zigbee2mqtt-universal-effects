@@ -1,0 +1,146 @@
+import type {LogLevel, NormalizedColor} from "../types/effects.js";
+import type {ExecutionReport, ResolvedEffectPlan} from "../types/execution.js";
+import type {Z2MLogger} from "../types/z2m.js";
+
+const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
+    debug: 0,
+    info: 1,
+    warn: 2,
+    error: 3,
+};
+
+const STRATEGY_DISPLAY_LABELS: Readonly<Record<ResolvedEffectPlan["renderingStrategy"], string>> = {
+    native: "native",
+    native_substitution: "native substitution",
+    static_rgb: "static RGB",
+    tunable_white: "tunable white",
+    brightness_only: "brightness only",
+    on_off: "on/off only",
+};
+
+function formatColor(color: NormalizedColor | undefined): string | undefined {
+    if (!color) {
+        return undefined;
+    }
+    switch (color.format) {
+        case "rgb":
+            return `[${color.value.r}, ${color.value.g}, ${color.value.b}]`;
+        case "xy":
+            return `xy(${color.value.x}, ${color.value.y})`;
+        case "hs":
+            return `hs(${color.value.hue}, ${color.value.saturation})`;
+        case "hex":
+            return color.value.hex;
+    }
+}
+
+export function formatExecutionReport(report: ExecutionReport, includeDebugDetails: boolean): string {
+    const lines: string[] = [
+        "Universal Effects:",
+        `    Request: ${report.requestedEffect}`,
+        `    Target: ${report.targetName} (${report.targetType})`,
+        "",
+        "    Devices:",
+    ];
+
+    for (const plan of report.resolvedPlans) {
+        lines.push(`        ${plan.friendlyName}:`);
+        lines.push(`            Strategy: ${STRATEGY_DISPLAY_LABELS[plan.renderingStrategy]}`);
+        if (plan.physicalEffect) {
+            lines.push(`            Physical effect: ${plan.physicalEffect}`);
+        }
+        const formattedColor = formatColor(plan.selectedColor);
+        if (formattedColor) {
+            const sourceTag = plan.userColorTookPrecedence ? " (user color)" : " (palette)";
+            lines.push(`            Color: ${formattedColor}${sourceTag}`);
+        }
+        if (plan.unsupportedUserColor) {
+            lines.push("            Note: Explicit user color unsupported on device; using fallback");
+        }
+        if (plan.selectedColorTemperatureMireds !== undefined) {
+            lines.push(`            Color temperature: ${plan.selectedColorTemperatureMireds} mireds`);
+        }
+        if (plan.selectedBrightness !== undefined) {
+            lines.push(`            Brightness: ${plan.selectedBrightness}`);
+        }
+        if (includeDebugDetails) {
+            lines.push(`            Capabilities: modes=[${plan.capabilities.supportedColorModes.join(", ")}], native=[${plan.capabilities.supportedNativeEffects.join(", ")}]`);
+            if (plan.appliedOverrides.length > 0) {
+                lines.push(`            Overrides: [${plan.appliedOverrides.join(", ")}]`);
+            }
+        }
+    }
+
+    if (report.unavailableDeviceIds.length > 0) {
+        lines.push(`        Unavailable devices: [${report.unavailableDeviceIds.join(", ")}]`);
+    }
+
+    lines.push("");
+    lines.push("    Execution:");
+    lines.push(`        Zigbee group commands: ${report.zigbeeGroupCommandsSent}`);
+    lines.push(`        Individual commands: ${report.individualCommandsSent}`);
+    if (report.deduplicatedCount > 0) {
+        lines.push(`        Deduplicated batches: ${report.deduplicatedCount}`);
+    }
+    if (report.failedCount > 0) {
+        lines.push(`        Failed commands: ${report.failedCount}`);
+    }
+    lines.push("");
+    lines.push("    Logical effect:");
+    lines.push(`        ${report.requestedEffect}`);
+
+    return lines.join("\n");
+}
+
+export class DiagnosticLogger {
+    constructor(
+        private readonly logger: Z2MLogger | undefined,
+        private readonly minLevel: LogLevel,
+    ) {}
+
+    private shouldLog(level: LogLevel): boolean {
+        return LOG_LEVEL_WEIGHT[level] >= LOG_LEVEL_WEIGHT[this.minLevel];
+    }
+
+    public debug(message: string): void {
+        if (this.shouldLog("debug")) {
+            this.logger?.debug(`[universal-effects] ${message}`);
+        }
+    }
+
+    public info(message: string): void {
+        if (this.shouldLog("info")) {
+            this.logger?.info(`[universal-effects] ${message}`);
+        }
+    }
+
+    public warn(message: string): void {
+        if (this.shouldLog("warn")) {
+            const warnFn = this.logger?.warning ?? this.logger?.warn;
+            warnFn?.call(this.logger, `[universal-effects] ${message}`);
+        }
+    }
+
+    public error(message: string): void {
+        if (this.shouldLog("error")) {
+            this.logger?.error(`[universal-effects] ${message}`);
+        }
+    }
+
+    public logExecutionReport(report: ExecutionReport): void {
+        const isDebug = this.shouldLog("debug");
+        if (report.failedCount > 0) {
+            this.error(formatExecutionReport(report, isDebug));
+            return;
+        }
+        if (isDebug) {
+            this.debug(formatExecutionReport(report, true));
+            return;
+        }
+        this.info(
+            `Resolved '${report.requestedEffect}' for '${report.targetName}': ` +
+                `devices=${report.resolvedPlans.length}, groupCmds=${report.zigbeeGroupCommandsSent}, ` +
+                `individualCmds=${report.individualCommandsSent}, deduplicated=${report.deduplicatedCount}`,
+        );
+    }
+}

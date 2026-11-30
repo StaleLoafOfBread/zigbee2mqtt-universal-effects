@@ -1,0 +1,62 @@
+import {describe, expect, it} from "vitest";
+import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
+import {compareFirmwareVersions, isFirmwareBelow} from "../src/capabilities/version.js";
+import {DEFAULT_CONFIG} from "../src/config/defaults.js";
+import {validateConfig} from "../src/config/validation.js";
+import {createLegacyHueBulb, createNewHueBulb} from "./fixtures.js";
+
+describe("Firmware Compatibility Overrides & Configuration Validation", () => {
+    it("compares firmware version strings accurately including build suffixes", () => {
+        expect(compareFirmwareVersions("1.104.2", "1.122.2")).toBe(-1);
+        expect(compareFirmwareVersions("1.122.1", "1.122.2")).toBe(-1);
+        expect(compareFirmwareVersions("1.122.2", "1.122.2")).toBe(0);
+        expect(compareFirmwareVersions("1.122.2_r42", "1.122.2")).toBe(0);
+        expect(compareFirmwareVersions("1.123.0", "1.122.2")).toBe(1);
+        expect(isFirmwareBelow("1.104.2", "1.122.2")).toBe(true);
+        expect(isFirmwareBelow("1.122.2", "1.122.2")).toBe(false);
+        expect(isFirmwareBelow(undefined, "1.122.2")).toBe(false);
+    });
+
+    it("does not restrict Philips Hue 9290012573A when firmware is >= 1.122.2", () => {
+        const updatedHue = createNewHueBulb("0x01", "Updated Hue", "1.122.2");
+        const caps = discoverDeviceCapabilities(updatedHue, DEFAULT_CONFIG);
+
+        expect(caps.appliedOverrides).toEqual([]);
+        expect(caps.supportedNativeEffects).toContain("cosmos");
+        expect(caps.unsupportedNativeEffects).toEqual([]);
+    });
+
+    it("respects disabling compatibility_overrides globally", () => {
+        const legacyHue = createLegacyHueBulb("0x02", "Legacy Hue", "1.104.2");
+        const config = validateConfig({compatibility_overrides: {enabled: false}});
+        const caps = discoverDeviceCapabilities(legacyHue, config);
+
+        expect(caps.appliedOverrides).toEqual([]);
+        expect(caps.supportedNativeEffects).toContain("cosmos");
+    });
+
+    it("applies narrowly scoped per-device user overrides", () => {
+        const bulb = createNewHueBulb("0x03", "Bedroom Lamp", "1.122.2");
+        const config = validateConfig({
+            device_overrides: {
+                "Bedroom Lamp": {
+                    unsupported_effects: ["cosmos", "opal"],
+                    supports_color: false,
+                },
+            },
+        });
+        const caps = discoverDeviceCapabilities(bulb, config);
+
+        expect(caps.appliedOverrides).toContain("user:Bedroom Lamp");
+        expect(caps.unsupportedNativeEffects).toEqual(["cosmos", "opal"]);
+        expect(caps.supportsColor).toBe(false);
+    });
+
+    it("rejects forbidden 'cycle' palette selection strategy", () => {
+        expect(() =>
+            validateConfig({
+                palette_selection: {strategy: "cycle" as never},
+            }),
+        ).toThrow(/Invalid palette_selection\.strategy/);
+    });
+});

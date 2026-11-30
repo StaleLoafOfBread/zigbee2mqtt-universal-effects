@@ -1,0 +1,353 @@
+import {loadConfig} from "../config/validation.js";
+import {
+    AVAILABILITY_STATES,
+    HA_DISCOVERY_QOS,
+    LIGHT_PROPERTY,
+    STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
+    TOPIC_CONSTANTS,
+} from "../constants/index.js";
+import {DiagnosticLogger} from "../diagnostics/logger.js";
+import {isUniversalEffect} from "../effects/definitions.js";
+import {EffectExecutor, Z2MCommandTransport} from "../execution/executor.js";
+import {parseEffectRequest} from "../resolution/color.js";
+import {LogicalStateStore} from "../state/logical-state.js";
+import {
+    normalizeMessageBeforePublish,
+    reconcileManualCommand,
+    reconcileStateReport,
+} from "../state/normalization.js";
+import type {UniversalEffectsConfig} from "../types/config.js";
+import type {CommandTransport, ExecutionReport} from "../types/execution.js";
+import type {
+    KeyValue,
+    Z2MDevice,
+    Z2MEntity,
+    Z2MEventBus,
+    Z2MLogger,
+    Z2MMqtt,
+    Z2MMqttMessageEvent,
+    Z2MMqttMessagePublishedEvent,
+    Z2MPublishEntityState,
+    Z2MSettings,
+    Z2MState,
+    Z2MStateChangeEvent,
+    Z2MZigbee,
+} from "../types/z2m.js";
+import {isRecord} from "../utils/guards.js";
+import {patchLightDiscoveryMessage} from "./discovery.js";
+import {parseAvailabilityTopic, parseCommandTopic, toStandardSetTopic} from "./topic.js";
+
+function parseJsonObject(raw: string): KeyValue | undefined {
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return isRecord(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function parseAvailabilityPayload(raw: string): boolean | undefined {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === AVAILABILITY_STATES.ONLINE) {
+        return true;
+    }
+    if (trimmed === AVAILABILITY_STATES.OFFLINE) {
+        return false;
+    }
+
+    const parsed = parseJsonObject(raw);
+    const stateValue = parsed?.[LIGHT_PROPERTY.STATE];
+    if (typeof stateValue === "string") {
+        const normalized = stateValue.trim().toLowerCase();
+        if (normalized === AVAILABILITY_STATES.ONLINE) {
+            return true;
+        }
+        if (normalized === AVAILABILITY_STATES.OFFLINE) {
+            return false;
+        }
+    }
+
+    return undefined;
+}
+
+/**
+ * Zigbee2MQTT external extension providing a universal lighting effects interface
+ * with dynamic capability discovery, firmware compatibility overrides, group-optimized
+ * Zigbee command delivery, and logical effect state normalization.
+ */
+export class UniversalLightEffectsExtension {
+    private readonly zigbee: Z2MZigbee;
+    private readonly mqtt: Z2MMqtt;
+    private readonly state: Z2MState;
+    private readonly publishEntityState: Z2MPublishEntityState;
+    private readonly eventBus: Z2MEventBus;
+    private readonly settings?: Z2MSettings;
+    private readonly rawLogger?: Z2MLogger;
+
+    private readonly config: UniversalEffectsConfig;
+    private readonly diagnostics: DiagnosticLogger;
+    private readonly stateStore: LogicalStateStore;
+    private readonly executor: EffectExecutor;
+    private readonly baseTopic: string;
+    private readonly discoveryTopic: string;
+
+    constructor(
+        zigbee: Z2MZigbee,
+        mqtt: Z2MMqtt,
+        state: Z2MState,
+        publishEntityState: Z2MPublishEntityState,
+        eventBus: Z2MEventBus,
+        _enableDisableExtension?: (enable: boolean, name: string) => Promise<void>,
+        _restartCallback?: () => Promise<void>,
+        _addExtension?: (extension: unknown) => Promise<void>,
+        settings?: Z2MSettings,
+        logger?: Z2MLogger,
+        customTransport?: CommandTransport,
+    ) {
+        this.zigbee = zigbee;
+        this.mqtt = mqtt;
+        this.state = state;
+        this.publishEntityState = publishEntityState;
+        this.eventBus = eventBus;
+        this.settings = settings;
+        this.rawLogger = logger;
+
+        this.config = loadConfig(this.settings);
+        this.diagnostics = new DiagnosticLogger(this.rawLogger, this.config.logging.level);
+        this.stateStore = new LogicalStateStore();
+
+        const z2mSettings = this.settings?.get();
+        this.baseTopic = z2mSettings?.mqtt?.base_topic ?? TOPIC_CONSTANTS.DEFAULT_BASE_TOPIC;
+        this.discoveryTopic =
+            typeof z2mSettings?.homeassistant === "object" && z2mSettings.homeassistant?.discovery_topic
+                ? z2mSettings.homeassistant.discovery_topic
+                : TOPIC_CONSTANTS.DEFAULT_HA_DISCOVERY_TOPIC;
+
+        const transport =
+            customTransport ?? new Z2MCommandTransport(this.eventBus, this.stateStore, this.baseTopic);
+
+        this.executor = new EffectExecutor({
+            zigbee: this.zigbee,
+            state: this.state,
+            config: this.config,
+            stateStore: this.stateStore,
+            transport,
+            diagnostics: this.diagnostics,
+        });
+    }
+
+    public getConfig(): UniversalEffectsConfig {
+        return this.config;
+    }
+
+    public getLogicalStateStore(): LogicalStateStore {
+        return this.stateStore;
+    }
+
+    public async start(): Promise<void> {
+        // Plan §9.7: Start with clean logical state; never falsely restore unconfirmed effects after restart.
+        this.stateStore.reset();
+        this.executor.invalidateCapabilityCache();
+
+        if (!this.config.enabled) {
+            this.diagnostics.info("Extension is disabled via configuration.");
+            return;
+        }
+
+        this.eventBus.onMQTTMessage(this, (data) => this.handleMQTTMessage(data));
+        this.eventBus.onStateChange(this, (data) => this.handleStateChange(data));
+        this.eventBus.onMQTTMessagePublished?.(this, (data) => this.handleMQTTMessagePublished(data));
+        this.eventBus.onDeviceLeave?.(this, (data) => {
+            this.forgetDevice(data.ieeeAddr);
+        });
+        this.eventBus.onEntityRemoved?.(this, (data) => {
+            this.forgetEntity(data.entity);
+        });
+        this.eventBus.onEntityRenamed?.(this, (data) => {
+            if (data.entity.isDevice()) {
+                // Override lookup keys on friendly name, so cached capabilities must be rebuilt.
+                this.executor.invalidateCapabilityCache(data.entity.ieeeAddr);
+            }
+        });
+        this.eventBus.onExposesChanged?.(this, (data) => {
+            this.executor.invalidateCapabilityCache(data.device.ieeeAddr);
+        });
+        this.eventBus.onGroupMembersChanged?.(this, () => {
+            // Capabilities embed group membership; drop them all so the next request rediscovers.
+            this.executor.invalidateCapabilityCache();
+        });
+
+        // A single wildcard subscription already covers every entity and universal effect topic.
+        await this.mqtt.subscribe?.(`${this.baseTopic}/#`);
+
+        this.diagnostics.info("Universal Light Effects extension started.");
+    }
+
+    public async stop(): Promise<void> {
+        this.eventBus.removeListeners(this);
+        this.stateStore.reset();
+        this.diagnostics.info("Universal Light Effects extension stopped.");
+    }
+
+    /**
+     * Zigbee2MQTT lifecycle hook invoked by Controller.publishEntityState right before MQTT publication.
+     * Normalizes Home Assistant-facing `effect` to the logical requested effect without overwriting
+     * Zigbee2MQTT's cached physical state or creating MQTT feedback loops.
+     */
+    public adjustMessageBeforePublish(entity: Z2MEntity, message: KeyValue): void {
+        if (!this.config.enabled) {
+            return;
+        }
+        normalizeMessageBeforePublish(entity, message, this.stateStore, this.config);
+    }
+
+    public async executeUniversalEffect(
+        entity: Z2MEntity,
+        payload: KeyValue,
+        endpointName?: string,
+    ): Promise<ExecutionReport | undefined> {
+        const request = parseEffectRequest(payload);
+        if (!request) {
+            return undefined;
+        }
+
+        return this.executor.execute(entity, request, {endpointName});
+    }
+
+    private forgetEntity(entity: Z2MEntity): void {
+        if (entity.isDevice()) {
+            this.forgetDevice(entity.ieeeAddr);
+            return;
+        }
+
+        // Device capabilities embed the groups each device belongs to, so a removed group
+        // leaves every cached entry pointing at a group that no longer exists.
+        this.executor.invalidateCapabilityCache();
+    }
+
+    private forgetDevice(deviceId: string): void {
+        this.stateStore.removeDevice(deviceId);
+        this.executor.invalidateCapabilityCache(deviceId);
+    }
+
+    private getTargetDevices(entity: Z2MEntity): readonly Z2MDevice[] {
+        return entity.isGroup() ? [...entity.membersDevices()] : [entity];
+    }
+
+    private forwardToStandardSet(entity: Z2MEntity, rawMessage: string, endpointName?: string): void {
+        const standardTopic = toStandardSetTopic(this.baseTopic, entity.name, endpointName);
+        this.stateStore.markInternalCommandDispatched(standardTopic, rawMessage);
+        this.eventBus.emitMQTTMessage({topic: standardTopic, message: rawMessage});
+    }
+
+    /**
+     * Applies a Zigbee2MQTT availability message to the logical store.
+     * Returns true when the topic was an availability topic for a known device.
+     */
+    private handleAvailabilityMessage(topic: string, payload: string): boolean {
+        const availabilityEntity = parseAvailabilityTopic(topic, this.baseTopic, this.zigbee);
+        if (!availabilityEntity?.isDevice()) {
+            return false;
+        }
+
+        const isOnline = parseAvailabilityPayload(payload);
+        if (isOnline !== undefined) {
+            this.stateStore.setDeviceAvailability(availabilityEntity.ieeeAddr, isOnline);
+        }
+        return true;
+    }
+
+    private async handleMQTTMessage(data: Z2MMqttMessageEvent): Promise<void> {
+        if (this.handleAvailabilityMessage(data.topic, data.message)) {
+            return;
+        }
+
+        const parsedTopic = parseCommandTopic(data.topic, this.baseTopic, this.zigbee);
+        if (!parsedTopic) {
+            return;
+        }
+
+        if (parsedTopic.kind === "set") {
+            // Ignore /set dispatches originated by our own extension; reconcile external manual /set commands.
+            if (this.stateStore.consumeInternalCommand(data.topic, data.message)) {
+                return;
+            }
+            const payload = parseJsonObject(data.message);
+            if (!payload) {
+                return;
+            }
+            for (const device of this.getTargetDevices(parsedTopic.entity)) {
+                reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
+            }
+            return;
+        }
+
+        // Handle commands arriving on `<base_topic>/<entity>[/<endpoint>]/universal_effect`.
+        const payload = parseJsonObject(data.message);
+        if (!payload) {
+            this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
+            return;
+        }
+
+        const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
+        const requestedEffect = typeof rawEffect === "string" ? rawEffect.trim() : undefined;
+        if (!requestedEffect || !isUniversalEffect(requestedEffect)) {
+            // Preserve all normal Zigbee2MQTT light commands (on/off, brightness, RGB/XY/HS, CT, transition, etc.).
+            for (const device of this.getTargetDevices(parsedTopic.entity)) {
+                reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
+            }
+            this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
+            return;
+        }
+
+        const report = await this.executeUniversalEffect(parsedTopic.entity, payload, parsedTopic.endpointName);
+        if (!report || report.resolvedPlans.length === 0) {
+            return;
+        }
+
+        // Ensure Home Assistant receives the normalized logical effect even when all commands were deduplicated.
+        if (report.deduplicatedCount > 0 && this.state.exists(parsedTopic.entity)) {
+            await this.publishEntityState(
+                parsedTopic.entity,
+                this.state.get(parsedTopic.entity),
+                STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
+            );
+        }
+    }
+
+    private handleStateChange(data: Z2MStateChangeEvent): void {
+        if (!data.entity.isDevice()) {
+            return;
+        }
+
+        const update = Object.keys(data.update).length > 0 ? data.update : data.to;
+        reconcileStateReport(data.entity.ieeeAddr, update, this.stateStore);
+    }
+
+    private async handleMQTTMessagePublished(data: Z2MMqttMessagePublishedEvent): Promise<void> {
+        // Observe availability updates published by Zigbee2MQTT's availability extension.
+        if (this.handleAvailabilityMessage(data.topic, data.payload)) {
+            return;
+        }
+
+        // Patch Home Assistant light discovery configs to expose the universal effects list.
+        const patched = patchLightDiscoveryMessage(
+            data.topic,
+            data.payload,
+            this.discoveryTopic,
+            this.baseTopic,
+        );
+
+        if (!patched?.patched) {
+            return;
+        }
+
+        await this.mqtt.publish(patched.relativeTopic, patched.payload, {
+            clientOptions: {retain: true, qos: HA_DISCOVERY_QOS},
+            baseTopic: this.discoveryTopic,
+            skipReceive: true,
+        });
+    }
+}
+
+export default UniversalLightEffectsExtension;
