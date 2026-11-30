@@ -1,0 +1,36 @@
+{
+  "name": "zigbee2mqtt-universal-effects",
+  "version": "0.1.0",
+  "description": "A Zigbee2MQTT external extension providing a universal lighting effects interface with device-aware translation, compatibility fallbacks, and optimized Zigbee group execution.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "docs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "npm run build:types && npm run build:bundle",
+    "build:types": "tsc -p tsconfig.build.json",
+    "build:bundle": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node20 --outfile=dist/universal-light-effects.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
