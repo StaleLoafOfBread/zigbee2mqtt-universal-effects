@@ -154,28 +154,42 @@ export class UniversalLightEffectsExtension {
             return;
         }
 
-        this.eventBus.onMQTTMessage(this, (data) => this.handleMQTTMessage(data));
-        this.eventBus.onStateChange(this, (data) => this.handleStateChange(data));
-        this.eventBus.onMQTTMessagePublished?.(this, (data) => this.handleMQTTMessagePublished(data));
-        this.eventBus.onDeviceLeave?.(this, (data) => {
-            this.forgetDevice(data.ieeeAddr);
-        });
-        this.eventBus.onEntityRemoved?.(this, (data) => {
-            this.forgetEntity(data.entity);
-        });
-        this.eventBus.onEntityRenamed?.(this, (data) => {
-            if (data.entity.isDevice()) {
-                // Override lookup keys on friendly name, so cached capabilities must be rebuilt.
-                this.executor.invalidateCapabilityCache(data.entity.ieeeAddr);
-            }
-        });
-        this.eventBus.onExposesChanged?.(this, (data) => {
-            this.executor.invalidateCapabilityCache(data.device.ieeeAddr);
-        });
-        this.eventBus.onGroupMembersChanged?.(this, () => {
+        // Zigbee2MQTT's EventBus ignores the promise a listener returns and lets a synchronous
+        // throw escape, so every hook is registered through runEventHandler.
+        this.eventBus.onMQTTMessage(this, (data) =>
+            this.runEventHandler("MQTT message", data.topic, () => this.handleMQTTMessage(data)),
+        );
+        this.eventBus.onStateChange(this, (data) =>
+            this.runEventHandler("state change", data.entity.name, () => this.handleStateChange(data)),
+        );
+        this.eventBus.onMQTTMessagePublished?.(this, (data) =>
+            this.runEventHandler("published message", data.topic, () => this.handleMQTTMessagePublished(data)),
+        );
+        this.eventBus.onDeviceLeave?.(this, (data) =>
+            this.runEventHandler("device leave", data.ieeeAddr, () => this.forgetDevice(data.ieeeAddr)),
+        );
+        this.eventBus.onEntityRemoved?.(this, (data) =>
+            this.runEventHandler("entity removal", data.entity.name, () => this.forgetEntity(data.entity)),
+        );
+        this.eventBus.onEntityRenamed?.(this, (data) =>
+            this.runEventHandler("entity rename", data.entity.name, () => {
+                if (data.entity.isDevice()) {
+                    // Override lookup keys on friendly name, so cached capabilities must be rebuilt.
+                    this.executor.invalidateCapabilityCache(data.entity.ieeeAddr);
+                }
+            }),
+        );
+        this.eventBus.onExposesChanged?.(this, (data) =>
+            this.runEventHandler("exposes change", data.device.name, () =>
+                this.executor.invalidateCapabilityCache(data.device.ieeeAddr),
+            ),
+        );
+        this.eventBus.onGroupMembersChanged?.(this, () =>
             // Capabilities embed group membership; drop them all so the next request rediscovers.
-            this.executor.invalidateCapabilityCache();
-        });
+            this.runEventHandler("group membership change", "all groups", () =>
+                this.executor.invalidateCapabilityCache(),
+            ),
+        );
 
         // A single wildcard subscription already covers every entity and universal effect topic.
         await this.mqtt.subscribe?.(`${this.baseTopic}/#`);
@@ -198,7 +212,13 @@ export class UniversalLightEffectsExtension {
         if (!this.config.enabled) {
             return;
         }
-        normalizeMessageBeforePublish(entity, message, this.stateStore, this.config);
+        try {
+            normalizeMessageBeforePublish(entity, message, this.stateStore, this.config);
+        } catch (error) {
+            // Zigbee2MQTT calls this inside its own publish path, so letting a throw escape would
+            // abort the state publication; report it and let the unnormalized payload through.
+            this.reportHandlerFailure("message normalization", entity.name, error);
+        }
     }
 
     public async executeUniversalEffect(
@@ -255,6 +275,28 @@ export class UniversalLightEffectsExtension {
             this.stateStore.setDeviceAvailability(availabilityEntity.ieeeAddr, isOnline);
         }
         return true;
+    }
+
+    private reportHandlerFailure(description: string, context: string, error: unknown): void {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.diagnostics.error(`Failed to handle ${description} for '${context}': ${reason}`);
+    }
+
+    /**
+     * Runs an event handler so a thrown error or rejected promise can never escape. Zigbee2MQTT's
+     * EventBus ignores the promise a listener returns, which would turn a failed publish into an
+     * unhandled rejection instead of a diagnostic line naming what failed.
+     */
+    private async runEventHandler(
+        description: string,
+        context: string,
+        run: () => void | Promise<void>,
+    ): Promise<void> {
+        try {
+            await run();
+        } catch (error) {
+            this.reportHandlerFailure(description, context, error);
+        }
     }
 
     private async handleMQTTMessage(data: Z2MMqttMessageEvent): Promise<void> {

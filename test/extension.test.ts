@@ -9,7 +9,51 @@ import {
     createMockGroup,
     createMockRuntime,
     createNewHueBulb,
+    type MockRuntime,
 } from "./fixtures.js";
+
+function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
+    return new UniversalLightEffectsExtension(
+        runtime.zigbee,
+        runtime.mqtt,
+        runtime.state,
+        runtime.publishEntityState,
+        runtime.eventBus,
+        undefined,
+        undefined,
+        undefined,
+        runtime.settings,
+        runtime.logger,
+    );
+}
+
+function errorLogs(runtime: MockRuntime): string[] {
+    return runtime.logs.filter((entry) => entry.level === "error").map((entry) => entry.message);
+}
+
+/**
+ * Fires a hook that is expected to fail, then asserts exactly one error line names the handler,
+ * what it was working on, and why it failed.
+ */
+async function expectSingleFailure(
+    runtime: MockRuntime,
+    emit: () => void,
+    expected: {readonly description: string; readonly context: string; readonly reason: string},
+): Promise<void> {
+    emit();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const errors = errorLogs(runtime);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`Failed to handle ${expected.description} for '${expected.context}'`);
+    expect(errors[0]).toContain(expected.reason);
+}
+
+function failPublishes(runtime: MockRuntime, message: string): void {
+    runtime.mqtt.publish = async () => {
+        throw new Error(message);
+    };
+}
 
 function listSourceFiles(dir: string): string[] {
     const entries = readdirSync(dir);
@@ -35,18 +79,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
     it("patches Home Assistant light discovery payloads without creating MQTT loops", async () => {
         const hue = createNewHueBulb("0x01", "living_room/lamp");
         const runtime = createMockRuntime([hue]);
-        const ext = new UniversalLightEffectsExtension(
-            runtime.zigbee,
-            runtime.mqtt,
-            runtime.state,
-            runtime.publishEntityState,
-            runtime.eventBus,
-            undefined,
-            undefined,
-            undefined,
-            runtime.settings,
-            runtime.logger,
-        );
+        const ext = createExtension(runtime);
         await ext.start();
 
         const discoveryTopic = "homeassistant/light/0x01/light/config";
@@ -90,18 +123,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         const runtime = createMockRuntime([legacyHue], [], {
             palette_selection: {strategy: "first"},
         });
-        const ext = new UniversalLightEffectsExtension(
-            runtime.zigbee,
-            runtime.mqtt,
-            runtime.state,
-            runtime.publishEntityState,
-            runtime.eventBus,
-            undefined,
-            undefined,
-            undefined,
-            runtime.settings,
-            runtime.logger,
-        );
+        const ext = createExtension(runtime);
         runtime.attachExtensionAdjuster((entity, message) => ext.adjustMessageBeforePublish(entity, message));
         await ext.start();
 
@@ -158,18 +180,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         const runtime = createMockRuntime([legacyHue, ikea], [group], {
             palette_selection: {strategy: "first"},
         });
-        const ext = new UniversalLightEffectsExtension(
-            runtime.zigbee,
-            runtime.mqtt,
-            runtime.state,
-            runtime.publishEntityState,
-            runtime.eventBus,
-            undefined,
-            undefined,
-            undefined,
-            runtime.settings,
-            runtime.logger,
-        );
+        const ext = createExtension(runtime);
         await ext.start();
 
         // Mark IKEA B offline via Z2M availability topic.
@@ -192,6 +203,137 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
             .filter((m) => m.topic.endsWith("/set"))
             .map((m) => m.topic);
         expect(setTopics).toEqual(["zigbee2mqtt/Hue A/set"]);
+
+        await ext.stop();
+    });
+
+    it("logs a thrown publish from the deduplicated-report path instead of dropping it", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        runtime.physicalStates.set(hue.ID, {state: "ON", effect: "cosmos"});
+        failPublishes(runtime, "broker unavailable");
+
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        // The request was fully deduplicated, so reporting logical state is the only publish left.
+        await expectSingleFailure(
+            runtime,
+            () =>
+                runtime.eventBus.emitMQTTMessage({
+                    topic: "zigbee2mqtt/Hue A/universal_effect",
+                    message: JSON.stringify({effect: "cosmos"}),
+                }),
+            {
+                description: "MQTT message",
+                context: "zigbee2mqtt/Hue A/universal_effect",
+                reason: "broker unavailable",
+            },
+        );
+
+        await ext.stop();
+    });
+
+    it("logs a thrown republish of a discovery payload and keeps handling later messages", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        const originalPublish = runtime.mqtt.publish;
+        failPublishes(runtime, "broker unavailable");
+
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        const discoveryPayload = JSON.stringify({command_topic: "zigbee2mqtt/Hue A/set"});
+        await expectSingleFailure(
+            runtime,
+            () =>
+                runtime.eventBus.emitMQTTMessagePublished({
+                    topic: "homeassistant/light/0x01/light/config",
+                    payload: discoveryPayload,
+                }),
+            {
+                description: "published message",
+                context: "homeassistant/light/0x01/light/config",
+                reason: "broker unavailable",
+            },
+        );
+
+        // Containment: the extension still handles the next discovery message once publishing works.
+        runtime.mqtt.publish = originalPublish;
+        runtime.eventBus.emitMQTTMessagePublished({
+            topic: "homeassistant/light/0x02/light/config",
+            payload: discoveryPayload,
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(runtime.publishedMqtt.map((message) => message.topic)).toContain(
+            "homeassistant/light/0x02/light/config",
+        );
+
+        await ext.stop();
+    });
+
+    it("logs a thrown normalization hook instead of aborting the state publication", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const group = createMockGroup(7, "Living Room", [hue]);
+        group.membersDevices = () => {
+            throw new Error("group membership unavailable");
+        };
+        const runtime = createMockRuntime([hue], [group]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        await expectSingleFailure(
+            runtime,
+            () => ext.adjustMessageBeforePublish(group, {state: "ON"}),
+            {
+                description: "message normalization",
+                context: "Living Room",
+                reason: "group membership unavailable",
+            },
+        );
+
+        await ext.stop();
+    });
+
+    it("logs a thrown state-change handler instead of letting it escape the event bus", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        (hue as unknown as {isDevice: () => boolean}).isDevice = () => {
+            throw new Error("device state unavailable");
+        };
+
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        await expectSingleFailure(
+            runtime,
+            () => runtime.eventBus.emitStateChange({entity: hue, from: {}, to: {state: "ON"}, update: {state: "ON"}}),
+            {
+                description: "state change",
+                context: "Hue A",
+                reason: "device state unavailable",
+            },
+        );
+
+        await ext.stop();
+    });
+
+    it("logs a thrown lifecycle hook instead of letting it escape the event bus", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        (hue as unknown as {isDevice: () => boolean}).isDevice = () => {
+            throw new Error("entity registry unavailable");
+        };
+
+        await expectSingleFailure(runtime, () => runtime.eventBus.emitEntityRemoved({entity: hue}), {
+            description: "entity removal",
+            context: "Hue A",
+            reason: "entity registry unavailable",
+        });
 
         await ext.stop();
     });

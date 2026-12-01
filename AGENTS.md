@@ -16,6 +16,12 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
   `src/constants/index.ts`. No magic numbers or string literals in logic. Closed sets of
   values are `as const` arrays with the union derived from them (`RENDERING_STRATEGIES`,
   `COMMAND_STATUSES`); do not add a parallel map that duplicates the same list.
+- **Nothing thrown inside a Zigbee2MQTT hook may escape.** Every EventBus registration and the
+  `adjustMessageBeforePublish` publish hook run through `runEventHandler` /
+  `reportHandlerFailure` in `src/extension/extension.ts`; register new hooks the same way. Z2M
+  ignores the promise a listener returns and lets a synchronous throw escape its own publish
+  path, so an unguarded throw becomes a vanished failure or an aborted state publication.
+  Failures report through `diagnostics.error` naming the topic or entity that failed.
 - **Capability cache is event-driven, with a bounded safety net.** `getCapabilities` /
   `invalidateCapabilityCache` live in `src/execution/executor.ts` and are invalidated from the
   entity lifecycle hooks in `src/extension/extension.ts` (rename, exposes change, leave, removal,
