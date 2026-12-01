@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*.*.*"]
   pull_request:
 
@@ -23,6 +23,17 @@ jobs:
 
       - run: npm ci
 
+      # A tag release must describe the exact version that was built.
+      - name: Verify the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          package_version=$(node --input-type=commonjs -p "require('./package.json').version")
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$package_version" != "$tag_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $package_version"
+            exit 1
+          fi
+
       - run: npm run typecheck
 
       - run: npm test
@@ -35,7 +46,6 @@ jobs:
           name: universal-light-effects-bundle
           path: dist/universal-light-effects.mjs
           if-no-files-found: error
-          retention-days: 7
 
   release:
     name: Attach bundle to the tag release
