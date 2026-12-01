@@ -47,6 +47,7 @@ const BUNDLE_EXPORTS = [
     "UNIVERSAL_EFFECTS",
     "RENDERING_STRATEGIES",
     "ANIMATED_EFFECT_NAMES",
+    "STATIC_ONLY_EFFECT_NAMES",
     "EFFECT_PALETTE_LIMITS",
     "EFFECT_SPEED_LIMITS",
     "EFFECT_MODES",
@@ -87,6 +88,7 @@ const {
     UNIVERSAL_EFFECTS,
     RENDERING_STRATEGIES,
     ANIMATED_EFFECT_NAMES,
+    STATIC_ONLY_EFFECT_NAMES,
     EFFECT_PALETTE_LIMITS,
     EFFECT_SPEED_LIMITS,
     EFFECT_MODES,
@@ -185,7 +187,17 @@ function substitutionLabel(definition, withRequirements) {
         .join(", ");
 }
 
+function isStaticOnly(definition) {
+    return STATIC_ONLY_EFFECT_NAMES.includes(definition.name);
+}
+
 function resolutionOrder(definition) {
+    if (isStaticOnly(definition)) {
+        return RENDERING_STRATEGIES.filter((strategy) => strategy !== "native" && strategy !== "native_substitution")
+            .map(code)
+            .join(" \u2192 ");
+    }
+
     return RENDERING_STRATEGIES.map((strategy) =>
         strategy === "native_substitution"
             ? `${code(strategy)} (${substitutionLabel(definition, false)})`
@@ -194,6 +206,9 @@ function resolutionOrder(definition) {
 }
 
 function nativeTint(definition) {
+    if (isStaticOnly(definition)) {
+        return "Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first.";
+    }
     if (isAnimatedEffect(definition.name)) {
         return (
             "Each cycle step re-sends the native effect together with the next palette colour, at " +
@@ -235,7 +250,9 @@ function buildNotes() {
             `${EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS}\u2013` +
             `${EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS} s transition. The next colour is always a ` +
             "different palette colour, and every step re-sends the plan's full payload so a native " +
-            "effect survives the cycle.",
+            "effect survives the cycle. " +
+            `${STATIC_ONLY_EFFECT_NAMES.map(code).join(", ")} never activates a native effect: it ` +
+            "sets plain colours and stops any effect that was already running.",
         "- **Palette overrides.** A request can replace an animated palette with " +
             `${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours via ` +
             '`effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the ' +
@@ -397,6 +414,18 @@ function renderTierCell(plan, requestedEffect) {
 
 function buildDeviceSection({source, profiles}) {
     const notesSpacer = profiles.some((profile) => profile.note) ? [""] : [];
+    const inferredMark = (profile) => (profile.nativeEffectsInferred ? "\u2020" : "");
+    const anyInferred = profiles.some((profile) => profile.nativeEffectsInferred);
+    const inferredNote = anyInferred
+        ? [
+              "",
+              "\u2020 Inferred, not read from Zigbee2MQTT. The extension rewrites every light's " +
+                  "`effect_list` before Home Assistant sees it, so Home Assistant cannot separate a " +
+                  "vendor effect from the extension's own; these lists come from the bulb family's " +
+                  "known effect cluster, or are left empty when unknown. Publish " +
+                  '`{"diagnostics": "<effect>"}` to an entity to read its real list back.',
+          ]
+        : [];
     const profileRows = profiles.map((profile) => {
         const capabilities = profile.capabilities;
         const range = capabilities.colorTempRange;
@@ -410,8 +439,8 @@ function buildDeviceSection({source, profiles}) {
                     `${Math.floor(1_000_000 / range.minMireds)} K`;
         return (
             `| ${profile.label} | ${profile.devices} | ${capabilities.supportsColor ? "yes" : "no"} | ` +
-            `${kelvinRange} | ${capabilities.supportedNativeEffects.length} | ` +
-            `${capabilities.colorModifiableEffects.length} |`
+            `${kelvinRange} | ${capabilities.supportedNativeEffects.length}${inferredMark(profile)} | ` +
+            `${capabilities.colorModifiableEffects.length}${inferredMark(profile)} |`
         );
     });
 
@@ -441,9 +470,11 @@ function buildDeviceSection({source, profiles}) {
         "",
         `_${source}_`,
         "",
-        "| Bulb profile | Devices | Colour | White range | Native effects | Tintable natives |",
+        "| Bulb profile | Devices | Colour | White range | " +
+            `${anyInferred ? "\u2020" : ""}Native effects | ${anyInferred ? "\u2020" : ""}Tintable natives |`,
         "| --- | --- | --- | --- | --- | --- |",
         ...profileRows,
+        ...inferredNote,
         "",
         ...profiles.filter((profile) => profile.note).map((profile) => `- **${profile.label}:** ${profile.note}`),
         ...notesSpacer,

@@ -1,9 +1,10 @@
 {
-  "source": "Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqtt/database.db and configuration.yaml) and Home Assistant entity attributes. Native effect lists are the Hue effect cluster's own names; the universal effect names Home Assistant also shows are injected by this extension's discovery patch, so they are not listed here.",
+  "source": "Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqtt/database.db and configuration.yaml) and Home Assistant entity attributes. The colour, brightness and colour-temperature capabilities are the ones Home Assistant reports. Native effect lists are inferred: the extension rewrites every light's effect_list before Home Assistant sees it, so a list read from Home Assistant cannot separate vendor effects from the extension's own, and Zigbee2MQTT's raw exposes were not readable.",
   "profiles": [
     {
       "label": "ChromaSync Hue",
       "devices": "LCA014 kitchen tables and jellyfish lamp, LCA015 tall lamp outer",
+      "nativeEffectsInferred": true,
       "capabilities": {
         "deviceId": "0x001788010d0c1a01",
         "friendlyName": "Kitchen Table 01",
@@ -78,6 +79,7 @@
     {
       "label": "Hue colour",
       "devices": "LCA009 desk, bed and reading lights, LCT016 living room ceilings",
+      "nativeEffectsInferred": true,
       "capabilities": {
         "deviceId": "0x001788010bb15a32",
         "friendlyName": "Bed Headboard",
@@ -152,6 +154,7 @@
     {
       "label": "Adjustable white",
       "devices": "generic colour-temperature bulb with dimming and no colour channel",
+      "nativeEffectsInferred": true,
       "capabilities": {
         "deviceId": "0x0000000000000001",
         "friendlyName": "White Ambiance",
@@ -178,7 +181,8 @@
     {
       "label": "IKEA TRADFRI GU10 CWS",
       "devices": "Laundry Room Ceiling 01\u201303, 380 lm colour and white spectrum",
-      "note": "Zigbee2MQTT exposes no effect enum for these bulbs, so every effect arrives as a static colour, and an animated palette cycles that colour in software.",
+      "nativeEffectsInferred": true,
+      "note": "Colour and white spectrum, with no native effects assumed: Zigbee2MQTT's effect list for this bulb could not be read directly, so every effect arrives as a static colour and an animated palette cycles that colour in software.",
       "capabilities": {
         "deviceId": "0x84fd27fffe9d1f2c",
         "friendlyName": "Laundry Room Ceiling 01",
@@ -206,7 +210,8 @@
     {
       "label": "Third Reality nightlight",
       "devices": "Addition Stairs, Nightlight 02 (Laundry Room Stairs), Nightlight 03 (Basement)",
-      "note": "Colour only and no white channel, so a `color_temp` request still resolves to a static colour. Zigbee2MQTT does expose a ZCL `effect` enum here (its `select.effect` entity exists), so the four effects it shares with the universal set run on the bulb itself; the rest are static colours, and the animated palettes cycle the colour instead.",
+      "nativeEffectsInferred": true,
+      "note": "Colour only, with no white channel, so a `color_temp` request still resolves to a static colour. Home Assistant carries a disabled `select.effect` for this device, which suggests Zigbee2MQTT exposes an effect enum here, but its values could not be read, so no native effects are assumed and every effect arrives as a static colour.",
       "capabilities": {
         "deviceId": "0xf44250c3a9480000",
         "friendlyName": "Nightlight 03 (Basement)",
@@ -220,8 +225,8 @@
         "supportsColor": true,
         "supportsColorTemp": false,
         "supportedColorModes": ["xy"],
-        "advertisedEffects": ["blink", "breathe", "colorloop", "okay"],
-        "supportedNativeEffects": ["blink", "breathe", "colorloop", "okay"],
+        "advertisedEffects": [],
+        "supportedNativeEffects": [],
         "unsupportedNativeEffects": [],
         "colorModifiableEffects": [],
         "appliedOverrides": [],

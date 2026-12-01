@@ -21,7 +21,7 @@ Every bulb is resolved on its own, so a mixed group can render one request diffe
 
 - **User parameters win.** A colour (`color`, `rgb_color`, `xy_color`, `hs_color` or a hex string), `color_temp`/`color_temp_kelvin`, `brightness`/`brightness_pct` and `transition` on the request override the effect defaults, and an explicit colour replaces the palette.
 - **Static colour selection.** Without a user colour the effect's palette supplies the colour: `palette_selection.strategy` picks `random` (the default) or `first`. The palette is a set of candidate colours, not a cycle; only the animated effects change colour over time.
-- **Animated palettes.** `christmas`, `halloween`, `patriotic`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is always a different palette colour, and every step re-sends the plan's full payload so a native effect survives the cycle.
+- **Animated palettes.** `christmas`, `halloween`, `patriotic`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is always a different palette colour, and every step re-sends the plan's full payload so a native effect survives the cycle. `prism` never activates a native effect: it sets plain colours and stops any effect that was already running.
 - **Palette overrides.** A request can replace an animated palette with 2–16 colours via `effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the schedule with `effect_speed` (0–1, default 0.5) and choose `random` or `sequence` order with `effect_mode`.
 - **Colour temperature is a white fallback.** The `tunable_white` tier renders the effect as the listed Kelvin value, clamped to the bulb's own range; the swatch shows that white point.
 
@@ -78,18 +78,20 @@ The RGB bulb receives the effect's first palette colour, `#ff480c`, at 65% brigh
 
 The tier is decided per bulb, so the same request looks different on each of these. The profiles are capability snapshots captured from a live Zigbee2MQTT and Home Assistant installation, and every cell is produced by running the shipped resolver against them.
 
-_Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqtt/database.db and configuration.yaml) and Home Assistant entity attributes. Native effect lists are the Hue effect cluster's own names; the universal effect names Home Assistant also shows are injected by this extension's discovery patch, so they are not listed here._
+_Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqtt/database.db and configuration.yaml) and Home Assistant entity attributes. The colour, brightness and colour-temperature capabilities are the ones Home Assistant reports. Native effect lists are inferred: the extension rewrites every light's effect_list before Home Assistant sees it, so a list read from Home Assistant cannot separate vendor effects from the extension's own, and Zigbee2MQTT's raw exposes were not readable._
 
-| Bulb profile | Devices | Colour | White range | Native effects | Tintable natives |
+| Bulb profile | Devices | Colour | White range | †Native effects | †Tintable natives |
 | --- | --- | --- | --- | --- | --- |
-| ChromaSync Hue | LCA014 kitchen tables and jellyfish lamp, LCA015 tall lamp outer | yes | 1000–20000 K | 16 | 12 |
-| Hue colour | LCA009 desk, bed and reading lights, LCT016 living room ceilings | yes | 2000–6535 K | 16 | 12 |
-| Adjustable white | generic colour-temperature bulb with dimming and no colour channel | no | 2000–6535 K | 0 | 0 |
-| IKEA TRADFRI GU10 CWS | Laundry Room Ceiling 01–03, 380 lm colour and white spectrum | yes | 2000–6535 K | 0 | 0 |
-| Third Reality nightlight | Addition Stairs, Nightlight 02 (Laundry Room Stairs), Nightlight 03 (Basement) | yes | — | 4 | 0 |
+| ChromaSync Hue | LCA014 kitchen tables and jellyfish lamp, LCA015 tall lamp outer | yes | 1000–20000 K | 16† | 12† |
+| Hue colour | LCA009 desk, bed and reading lights, LCT016 living room ceilings | yes | 2000–6535 K | 16† | 12† |
+| Adjustable white | generic colour-temperature bulb with dimming and no colour channel | no | 2000–6535 K | 0† | 0† |
+| IKEA TRADFRI GU10 CWS | Laundry Room Ceiling 01–03, 380 lm colour and white spectrum | yes | 2000–6535 K | 0† | 0† |
+| Third Reality nightlight | Addition Stairs, Nightlight 02 (Laundry Room Stairs), Nightlight 03 (Basement) | yes | — | 0† | 0† |
 
-- **IKEA TRADFRI GU10 CWS:** Zigbee2MQTT exposes no effect enum for these bulbs, so every effect arrives as a static colour, and an animated palette cycles that colour in software.
-- **Third Reality nightlight:** Colour only and no white channel, so a `color_temp` request still resolves to a static colour. Zigbee2MQTT does expose a ZCL `effect` enum here (its `select.effect` entity exists), so the four effects it shares with the universal set run on the bulb itself; the rest are static colours, and the animated palettes cycle the colour instead.
+† Inferred, not read from Zigbee2MQTT. The extension rewrites every light's `effect_list` before Home Assistant sees it, so Home Assistant cannot separate a vendor effect from the extension's own; these lists come from the bulb family's known effect cluster, or are left empty when unknown. Publish `{"diagnostics": "<effect>"}` to an entity to read its real list back.
+
+- **IKEA TRADFRI GU10 CWS:** Colour and white spectrum, with no native effects assumed: Zigbee2MQTT's effect list for this bulb could not be read directly, so every effect arrives as a static colour and an animated palette cycles that colour in software.
+- **Third Reality nightlight:** Colour only, with no white channel, so a `color_temp` request still resolves to a static colour. Home Assistant carries a disabled `select.effect` for this device, which suggests Zigbee2MQTT exposes an effect enum here, but its values could not be read, so no native effects are assumed and every effect arrives as a static colour.
 
 | Effect | ChromaSync Hue | Hue colour | Adjustable white | IKEA TRADFRI GU10 CWS | Third Reality nightlight |
 | --- | --- | --- | --- | --- | --- |
@@ -104,14 +106,14 @@ _Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqt
 | `sparkle` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
 | `opal` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
 | `glisten` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `colorloop` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
-| `blink` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
-| `breathe` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
-| `okay` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
+| `colorloop` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `blink` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `breathe` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `okay` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
 | `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
 | `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `static_rgb` | `static_rgb` |
 | `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
-| `prism` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `prism` | `static_rgb` | `static_rgb` | `tunable_white` | `static_rgb` | `static_rgb` |
 
 A cell names the tier the bulb stops at. An effect in parentheses is the native effect the bulb runs instead of the requested one, with the palette colour applied as its tint.
 
@@ -405,9 +407,9 @@ Each bulb cycles through pure, fully saturated hues, or any palette supplied wit
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/prism.svg" alt="prism default colours: #ff0000, #ff8000, #ffff00, #80ff00, #00ff00, #00ff80, #00ffff, #0080ff, #0000ff, #8000ff, #ff00ff, #ff0080" width="526"> `#ff0000` `#ff8000` `#ffff00` `#80ff00` `#00ff00` `#00ff80` `#00ffff` `#0080ff` `#0000ff` `#8000ff` `#ff00ff` `#ff0080` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `native` → `native_substitution` (`opal`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
-| Native tint | Each cycle step re-sends the native effect together with the next palette colour, at the effect's default brightness. |
-| Substitutes | `opal` (colour tinting required) |
+| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
+| Substitutes | none built in |
 | White fallback | <img src="effect-palettes/prism-white.svg" alt="prism white fallback: 3000 K" width="42"> 3000 K (333 mireds) at 75% (191 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–1), `effect_mode` (`random` or `sequence`) |
 
