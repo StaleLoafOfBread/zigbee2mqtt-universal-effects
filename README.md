@@ -137,7 +137,7 @@ The extension sends no light commands in response, and publishes the answer to `
 [universal-effects] Discovered 'Living Room Lamp': modes=[brightness], native=[], strategy=brightness only
 ```
 
-Set `logging.level: debug` to get the full tier-by-tier report written to the log as well.
+Set `logging.level: debug` to get the full tier-by-tier report in place of that one-line summary.
 
 ## Development
 
