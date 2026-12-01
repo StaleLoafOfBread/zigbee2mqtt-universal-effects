@@ -1,0 +1,3 @@
+# Store and check out every text file with LF, whatever core.autocrlf says on the machine.
+# The generated docs and swatches are compared byte-for-byte by the docs workflow.
+* text=auto eol=lf
