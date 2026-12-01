@@ -1,5 +1,10 @@
-import {LIGHT_PROPERTY, LIGHT_STATES, STATE_TOLERANCES, STOP_EFFECT_VALUE_SET} from "../constants/index.js";
-import {isUniversalEffect} from "../effects/definitions.js";
+import {
+    LIGHT_PROPERTY,
+    LIGHT_STATES,
+    STATE_TOLERANCES,
+    STOP_EFFECT_VALUE_SET,
+} from "../constants/index.js";
+import {isAnimatedEffect, isUniversalEffect} from "../effects/definitions.js";
 import {
     colorsApproximatelyMatch,
     extractUserBrightness,
@@ -12,27 +17,36 @@ import type {KeyValue, Z2MEntity} from "../types/z2m.js";
 import {isFiniteNumber} from "../utils/guards.js";
 import type {LogicalStateStore} from "./logical-state.js";
 
-function doesReportMatchExpectedPhysicalState(
+/**
+ * How a physical report compares with the state our own command expects. `inconclusive` covers the
+ * reports that cannot prove anything either way: a bulb ramping toward a commanded brightness, a
+ * running effect that varies brightness by design, or a colour echoed back in another colour space
+ * (an RGB command reported as XY).
+ */
+type PhysicalStateComparison = "matched" | "inconclusive" | "contradicted";
+
+function compareReportToExpectedPhysicalState(
     current: LogicalEffectState,
     report: KeyValue,
     isPendingEcho: boolean,
-): boolean {
+): PhysicalStateComparison {
     const reportedEffect = report[LIGHT_PROPERTY.EFFECT];
     if (typeof reportedEffect === "string" && reportedEffect.length > 0) {
-        if (current.physical_effect !== null && reportedEffect === current.physical_effect) {
-            return true;
-        }
-        return false;
+        return current.physical_effect !== null && reportedEffect === current.physical_effect
+            ? "matched"
+            : "contradicted";
     }
 
-    // If the report has brightness, color_temp, or color, compare against expected values.
     let comparedAny = false;
+    let sawTransitionalValue = false;
 
+    // Brightness never invalidates a logical effect: firmware ramps toward a commanded level, and
+    // native effects such as candle or fireplace vary brightness continuously by design.
     const reportedBrightness = report[LIGHT_PROPERTY.BRIGHTNESS];
     if (isFiniteNumber(reportedBrightness) && current.selected_brightness !== undefined) {
         comparedAny = true;
         if (Math.abs(reportedBrightness - current.selected_brightness) > STATE_TOLERANCES.BRIGHTNESS_DELTA) {
-            return false;
+            sawTransitionalValue = true;
         }
     }
 
@@ -40,7 +54,7 @@ function doesReportMatchExpectedPhysicalState(
     if (isFiniteNumber(reportedColorTemp) && current.selected_color_temperature !== undefined) {
         comparedAny = true;
         if (Math.abs(reportedColorTemp - current.selected_color_temperature) > STATE_TOLERANCES.COLOR_TEMP_MIRED_DELTA) {
-            return false;
+            return "contradicted";
         }
     }
 
@@ -51,21 +65,32 @@ function doesReportMatchExpectedPhysicalState(
         const exactMatch = reportedColor !== undefined && colorsApproximatelyMatch(selectedColor, reportedColor);
 
         if (!exactMatch) {
-            // Allow cross-colorspace reports (e.g., RGB command -> XY bulb report) only while confirming
-            // our pending command echo.
-            const crossSpaceDuringPending =
-                isPendingEcho && reportedColor !== undefined && reportedColor.format !== selectedColor.format;
-            if (!crossSpaceDuringPending) {
-                return false;
+            const crossSpace = reportedColor === undefined || reportedColor.format !== selectedColor.format;
+            // An animated palette ramps its bulbs between colours, so a differing colour is the fade
+            // in progress, not the user leaving the effect. Manual control still clears it: /set
+            // commands, off, offline, and removal all stop the cycle itself.
+            const isAnimatingColor =
+                current.requested_effect !== null && isAnimatedEffect(current.requested_effect);
+            // An incomparable colour space, or a comparable colour still settling inside the echo
+            // window, cannot prove the device left our effect; only a comparable colour that differs
+            // once the window has passed can.
+            if (crossSpace || isPendingEcho || isAnimatingColor) {
+                sawTransitionalValue = true;
+            } else {
+                return "contradicted";
             }
         }
     }
 
-    if (report[LIGHT_PROPERTY.STATE] === LIGHT_STATES.ON && !comparedAny) {
-        return true;
+    if (sawTransitionalValue) {
+        return "inconclusive";
     }
 
-    return comparedAny;
+    if (comparedAny) {
+        return "matched";
+    }
+
+    return report[LIGHT_PROPERTY.STATE] === LIGHT_STATES.ON ? "matched" : "inconclusive";
 }
 
 /**
@@ -136,7 +161,9 @@ export function reconcileStateReport(
         return {action: "kept", reason: "non_light_attribute_report", state: current};
     }
 
-    if (doesReportMatchExpectedPhysicalState(current, report, isWithinEchoWindow)) {
+    const comparison = compareReportToExpectedPhysicalState(current, report, isWithinEchoWindow);
+
+    if (comparison === "matched") {
         const confirmed =
             pending !== undefined
                 ? (stateStore.markCommandConfirmed(deviceId, current.physical_effect, now) ?? current)
@@ -144,16 +171,11 @@ export function reconcileStateReport(
         return {action: pending ? "confirmed" : "kept", reason: "expected_physical_state_echo", state: confirmed};
     }
 
-    // For native effects that do not fix a specific static color or brightness, ignore
-    // normal brightness/color reports that occur while the native effect is running unless
-    // we explicitly tracked a conflicting value.
-    if (
-        (current.rendering_strategy === "native" || current.rendering_strategy === "native_substitution") &&
-        current.selected_color === undefined &&
-        report[LIGHT_PROPERTY.COLOR] !== undefined &&
-        isWithinEchoWindow
-    ) {
-        return {action: "kept", reason: "native_effect_echo", state: current};
+    // A bulb that is still ramping, or a running effect reporting its own brightness variation,
+    // must not discard the logical effect the user asked for. Clearing waits for a value that
+    // genuinely contradicts that effect.
+    if (comparison === "inconclusive" || isWithinEchoWindow) {
+        return {action: "kept", reason: "transient_physical_state_report", state: current};
     }
 
     const cleared = stateStore.clearLogicalEffect(deviceId, null, now);

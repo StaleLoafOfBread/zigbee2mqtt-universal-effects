@@ -4,13 +4,13 @@ A TypeScript Zigbee2MQTT external extension providing a consistent, device-indep
 
 ## Features
 
-- **Universal Effects Interface**: Exposes the same 15 effects (`cosmos`, `underwater`, `sunbeam`, `enchant`, `sunset`, `sunrise`, `candle`, `fireplace`, `sparkle`, `opal`, `glisten`, `colorloop`, `blink`, `breathe`, and `okay`) to Home Assistant for every supported light and light group, alongside any effects the device already exposes.
+- **Universal Effects Interface**: Exposes the same 18 effects (`cosmos`, `underwater`, `sunbeam`, `enchant`, `sunset`, `sunrise`, `candle`, `fireplace`, `sparkle`, `opal`, `glisten`, `colorloop`, `blink`, `breathe`, `okay`, `christmas`, `halloween`, and `patriotic`) to Home Assistant for every supported light and light group, alongside any effects the device already exposes.
 - **Dynamic Capability Discovery & Firmware Overrides**: Inspects Zigbee2MQTT exposes and metadata dynamically, with narrow version-aware overrides (including Philips Hue `9290012573A` firmware `< 1.122.2`).
 - **6-Tier Effect Resolution**: Resolves each request in priority order: native effect → compatible native substitute → static RGB → tunable-white color temperature → brightness-only → on/off-only.
 - **User Parameter Precedence**: Explicit user colors (RGB, XY, HS, hex, and color temperature), brightness, and transition always override effect defaults and disable random palette selection for that request.
 - **Group Optimization & Deduplication**: Partitions mixed groups into compatible execution sets, uses native Zigbee groupcast commands whenever safe, keeps random palette selection group-consistent by default, and eliminates redundant commands without breaking explicit restarts.
 - **Logical Effect State Normalization**: Preserves the user's requested logical effect in Home Assistant via Zigbee2MQTT's `adjustMessageBeforePublish` hook without mutating internal physical device state or causing MQTT loops.
-- **Zero Software Animations**: No timers, no periodic color/brightness updates, and no repeated on/off flickering.
+- **Three Animated Palettes, Nothing Else**: Every effect is a single static command except `christmas`, `halloween`, and `patriotic`, which cycle each bulb through their palette on its own random 1–30 minute schedule. No flickering, and no periodic colour or brightness updates for any other effect.
 
 ## Architecture & API Investigation
 
@@ -76,6 +76,38 @@ mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
 ```
 
 A `command_topic` ending in `/universal_effect` is patched; one ending in `/set` is not.
+
+### Animated palette effects (`christmas`, `halloween`, `patriotic`)
+
+Three effects cycle their palette instead of sending a single static command. A request gives each
+bulb a random colour from the palette, then lets it wait a random 1–30 minutes before fading to
+another colour from that palette over a 15–30 second `transition`, and repeats indefinitely. The
+next colour is always a random palette colour other than the one the bulb is showing, so
+`christmas` (two colours) simply alternates, while `halloween` and `patriotic` never repeat a colour
+back to back.
+
+| Effect | Palette |
+| --- | --- |
+| `christmas` | red, green |
+| `halloween` | slime green, purple, orange |
+| `patriotic` | red, white, blue |
+
+```bash
+mosquitto_pub -t 'zigbee2mqtt/Christmas Tree/universal_effect' -m '{"effect": "christmas"}'
+mosquitto_pub -t 'zigbee2mqtt/Porch Light/universal_effect' -m '{"effect": "halloween"}'
+```
+
+- Every bulb keeps its own start colour and its own schedule, so a group does not flip in lockstep.
+  Group-consistent palette selection does not apply to animated palettes.
+- Only bulbs that end up with a real colour animate. A bulb without colour support keeps its static
+  tunable-white, brightness, or on/off result.
+- The cycle runs in the extension process, one timer per bulb, and every timer is `unref`'d so a
+  pending 30-minute step never delays shutdown. It is cancelled when the entity receives any other
+  request, when the bulb is controlled manually (a `/set` command, or a colour/brightness report
+  from the device), when it is turned off or reported offline, when it is removed, and when the
+  extension stops. Restarting Zigbee2MQTT clears it, as with every other effect.
+- Adding another palette effect is one entry in `EFFECT_PALETTES`, one description, and one name in
+  `ANIMATED_EFFECT_NAMES` (`src/constants/index.ts`).
 
 ### Optional Configuration
 

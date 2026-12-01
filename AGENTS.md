@@ -8,10 +8,15 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
 - **Shared guards.** Validate unknown input with `isRecord` and `isFiniteNumber` from
   `src/utils/guards.ts`. Do not add local copies — there used to be five. These helpers are
   internal: they are not re-exported from `src/index.ts`.
-- **No timers in `src/`.** No `setInterval`, `setTimeout`, or `requestAnimationFrame`, and no
-  software animation (flicker, colour cycling, brightness oscillation) — that is an explicit
-  non-goal. Time windows are evaluated by comparing timestamps, e.g. the echo-confirmation
-  grace period in `src/state/normalization.ts`, never by scheduling a callback.
+- **No timers, except the animated palette cycle.** `setTimeout`/`setInterval` are allowed in exactly
+  one module, `src/execution/palette-cycle.ts`, which drives the animated effects listed in
+  `ANIMATED_EFFECT_NAMES` (`christmas`, `halloween`, `patriotic`): one self-rescheduling timer per
+  device, `unref`'d, never throwing out of its callback, and cancelled on any new request, manual
+  control, off/offline, removal, and `stop()`. Every other effect is a single static command: no
+  software animation (flicker, brightness oscillation) is added for them. Time windows elsewhere are
+  evaluated by comparing timestamps, e.g. the echo-confirmation grace period in
+  `src/state/normalization.ts`, never by scheduling a callback. `test/extension.test.ts` asserts no
+  other source file contains a timer.
 - **Constants in one place.** Every domain value, limit, topic marker and tolerance lives in
   `src/constants/index.ts`. No magic numbers or string literals in logic. Closed sets of
   values are `as const` arrays with the union derived from them (`RENDERING_STRATEGIES`,

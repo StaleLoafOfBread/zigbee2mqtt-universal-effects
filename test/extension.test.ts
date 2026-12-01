@@ -590,7 +590,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         await ext.stop();
     });
 
-    it("contains zero animation timers or periodic loops across the entire src/ tree (§14.6)", () => {
+    it("confines animation timers to the christmas scheduler across the src/ tree (§14.6)", () => {
         const srcRoot = path.resolve(process.cwd(), "src");
         const files = listSourceFiles(srcRoot);
         expect(files.length).toBeGreaterThan(10);
@@ -600,14 +600,15 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
             /\bsetTimeout\s*\(/,
             /\brequestAnimationFrame\s*\(/,
         ];
+        const allowedTimerOwner = path.join(srcRoot, "execution", "palette-cycle.ts");
 
-        for (const file of files) {
+        const offenders = files.filter((file) => {
             const content = readFileSync(file, "utf8");
-            for (const pattern of forbiddenPatterns) {
-                expect(content, `Forbidden timer/animation pattern ${pattern} found in ${file}`).not.toMatch(
-                    pattern,
-                );
-            }
-        }
+            return forbiddenPatterns.some((pattern) => pattern.test(content));
+        });
+
+        // Only the animated palette effects cycle over time: every other effect is one static
+        // command, and this asserts the timer exception cannot spread beyond its single module.
+        expect(offenders).toEqual([allowedTimerOwner]);
     });
 });

@@ -207,6 +207,7 @@ export class UniversalLightEffectsExtension {
 
     public async stop(): Promise<void> {
         this.eventBus.removeListeners(this);
+        this.executor.cancelEffectCycle();
         this.stateStore.reset();
         this.diagnostics.info("Universal Light Effects extension stopped.");
     }
@@ -265,6 +266,7 @@ export class UniversalLightEffectsExtension {
 
     private forgetDevice(deviceId: string): void {
         this.stateStore.removeDevice(deviceId);
+        this.executor.cancelEffectCycle(deviceId);
         this.executor.invalidateCapabilityCache(deviceId);
     }
 
@@ -321,6 +323,10 @@ export class UniversalLightEffectsExtension {
         const isOnline = parseAvailabilityPayload(payload);
         if (isOnline !== undefined) {
             this.stateStore.setDeviceAvailability(availabilityEntity.ieeeAddr, isOnline);
+            if (!isOnline) {
+                // No point holding a schedule for a bulb Zigbee2MQTT cannot reach.
+                this.executor.cancelEffectCycle(availabilityEntity.ieeeAddr);
+            }
         }
         return true;
     }
@@ -379,6 +385,7 @@ export class UniversalLightEffectsExtension {
                 return;
             }
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
+                this.executor.cancelEffectCycle(device.ieeeAddr);
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
             }
             return;
@@ -401,6 +408,7 @@ export class UniversalLightEffectsExtension {
         if (!this.isUniversalEffectCommand(payload)) {
             // Preserve all normal Zigbee2MQTT light commands (on/off, brightness, RGB/XY/HS, CT, transition, etc.).
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
+                this.executor.cancelEffectCycle(device.ieeeAddr);
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
             }
             this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
@@ -481,7 +489,12 @@ export class UniversalLightEffectsExtension {
         }
 
         const update = Object.keys(data.update).length > 0 ? data.update : data.to;
-        reconcileStateReport(data.entity.ieeeAddr, update, this.stateStore);
+        const result = reconcileStateReport(data.entity.ieeeAddr, update, this.stateStore);
+        if (result.action === "cleared") {
+            // The bulb left the effect (turned off, or a manual colour/brightness change), so its
+            // palette cycle stops instead of fighting the user.
+            this.executor.cancelEffectCycle(data.entity.ieeeAddr);
+        }
     }
 
     private async handleMQTTMessagePublished(data: Z2MMqttMessagePublishedEvent): Promise<void> {

@@ -1,5 +1,9 @@
-import {NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET, UNIVERSAL_EFFECTS} from "../constants/index.js";
-import type {EffectDefinition, UniversalEffectName} from "../types/effects.js";
+import {
+    ANIMATED_EFFECT_NAME_SET,
+    NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET,
+    UNIVERSAL_EFFECTS,
+} from "../constants/index.js";
+import type {AnimatedEffectName, EffectDefinition, UniversalEffectName} from "../types/effects.js";
 import {EFFECT_PALETTES} from "./palettes.js";
 import {PREFERRED_SUBSTITUTIONS} from "./substitutions.js";
 
@@ -19,6 +23,9 @@ const EFFECT_DESCRIPTIONS: Readonly<Record<UniversalEffectName, string>> = {
     blink: "Native hardware single blink alert",
     breathe: "Native hardware gentle breathe alert",
     okay: "Native hardware confirmation flash",
+    christmas: "Each bulb alternates between red and green on its own random schedule",
+    halloween: "Each bulb cycles between slime green, purple, and orange",
+    patriotic: "Each bulb cycles between red, white, and blue",
 };
 
 function buildEffectDefinitions(): Readonly<Record<UniversalEffectName, EffectDefinition>> {
@@ -46,6 +53,14 @@ const UNIVERSAL_EFFECT_SET = new Set<string>(UNIVERSAL_EFFECTS);
 
 export function isUniversalEffect(effectName: string): effectName is UniversalEffectName {
     return UNIVERSAL_EFFECT_SET.has(effectName);
+}
+
+/**
+ * True for the effects that cycle their palette over time. Everything else is a single static
+ * command, so this is the only gate that can start a schedule.
+ */
+export function isAnimatedEffect(effectName: string): effectName is AnimatedEffectName {
+    return ANIMATED_EFFECT_NAME_SET.has(effectName);
 }
 
 export function getEffectDefinition(effectName: string): EffectDefinition | undefined {

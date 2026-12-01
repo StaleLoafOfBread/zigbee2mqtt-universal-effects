@@ -151,4 +151,33 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
         fallbackColorTempKelvin: 4000,
         fallbackColorTempBrightnessPct: 85,
     },
+    christmas: {
+        colors: [
+            [220, 30, 30],
+            [0, 140, 60],
+        ],
+        defaultBrightnessPct: 70,
+        fallbackColorTempKelvin: 2700,
+        fallbackColorTempBrightnessPct: 60,
+    },
+    halloween: {
+        colors: [
+            [120, 220, 30],
+            [150, 40, 210],
+            [255, 120, 20],
+        ],
+        defaultBrightnessPct: 70,
+        fallbackColorTempKelvin: 2700,
+        fallbackColorTempBrightnessPct: 60,
+    },
+    patriotic: {
+        colors: [
+            [220, 30, 30],
+            [255, 255, 255],
+            [25, 60, 200],
+        ],
+        defaultBrightnessPct: 75,
+        fallbackColorTempKelvin: 4000,
+        fallbackColorTempBrightnessPct: 65,
+    },
 };

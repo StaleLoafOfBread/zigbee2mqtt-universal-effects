@@ -1,4 +1,5 @@
 import type {
+    ANIMATED_EFFECT_NAMES,
     COMMAND_STATUSES,
     LOG_LEVELS,
     PALETTE_SELECTION_STRATEGIES,
@@ -7,6 +8,8 @@ import type {
 } from "../constants/index.js";
 
 export type UniversalEffectName = (typeof UNIVERSAL_EFFECTS)[number];
+
+export type AnimatedEffectName = (typeof ANIMATED_EFFECT_NAMES)[number];
 
 export type RenderingStrategy = (typeof RENDERING_STRATEGIES)[number];
 

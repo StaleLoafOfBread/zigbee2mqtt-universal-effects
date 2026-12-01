@@ -20,6 +20,7 @@ export {
     EFFECT_DEFINITIONS,
     getEffectDefinition,
     getUniversalEffectsList,
+    isAnimatedEffect,
     isUniversalEffect,
 } from "./effects/definitions.js";
 

@@ -2,6 +2,24 @@
  * Single source of truth for all domain constants, limits, topic markers, and tolerances.
  */
 
+/**
+ * Animated palette effects: every bulb starts on a random palette colour, then moves to another
+ * palette colour on its own random schedule. Named here so no logic repeats a string literal.
+ */
+export const CHRISTMAS_EFFECT_NAME = "christmas";
+export const HALLOWEEN_EFFECT_NAME = "halloween";
+export const PATRIOTIC_EFFECT_NAME = "patriotic";
+
+/** The closed set of effects whose palette changes over time. */
+export const ANIMATED_EFFECT_NAMES = [
+    CHRISTMAS_EFFECT_NAME,
+    HALLOWEEN_EFFECT_NAME,
+    PATRIOTIC_EFFECT_NAME,
+] as const;
+
+/** Derived lookup so the scheduler gate and state normalization share one membership check. */
+export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EFFECT_NAMES);
+
 export const UNIVERSAL_EFFECTS = [
     "cosmos",
     "underwater",
@@ -18,6 +36,9 @@ export const UNIVERSAL_EFFECTS = [
     "blink",
     "breathe",
     "okay",
+    CHRISTMAS_EFFECT_NAME,
+    HALLOWEEN_EFFECT_NAME,
+    PATRIOTIC_EFFECT_NAME,
 ] as const;
 
 export const RENDERING_STRATEGIES = [
@@ -130,6 +151,17 @@ export const ZIGBEE_LIMITS = {
     DEFAULT_MAX_MIREDS: 500,
     MIN_KELVIN: 1000,
     MAX_KELVIN: 20000,
+} as const;
+
+/**
+ * Animated palette effect schedule bounds: each bulb waits a random dwell before fading to its next
+ * colour, and every colour change ramps over a randomly chosen transition.
+ */
+export const EFFECT_CYCLE_TIMING = {
+    MIN_DWELL_MS: 60 * 1000,
+    MAX_DWELL_MS: 30 * 60 * 1000,
+    MIN_TRANSITION_SECONDS: 15,
+    MAX_TRANSITION_SECONDS: 30,
 } as const;
 
 export const STATE_TOLERANCES = {

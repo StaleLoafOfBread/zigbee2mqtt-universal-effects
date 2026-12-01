@@ -115,6 +115,64 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
         expect(external.state.physical_effect).toBe("fireplace");
     });
 
+    it("keeps the logical effect through brightness ramps, effect flicker, and cross-colour-space reports", () => {
+        const legacyHue = createLegacyHueBulb("0x01", "Legacy Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "cosmos"})!,
+            discoverDeviceCapabilities(legacyHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        const store = new LogicalStateStore();
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+        expect(reconcileStateReport("0x01", {state: "ON", effect: "candle"}, store, 1100).action).toBe("confirmed");
+
+        // The bulb ramps toward the commanded brightness, reporting intermediate levels.
+        const ramp = reconcileStateReport("0x01", {state: "ON", brightness: 57}, store, 1300);
+        expect(ramp.action).toBe("kept");
+        expect(ramp.state.requested_effect).toBe("cosmos");
+
+        // A running candle effect keeps varying brightness long after the echo window.
+        const flicker = reconcileStateReport("0x01", {state: "ON", brightness: 140}, store, 60_000);
+        expect(flicker.action).toBe("kept");
+        expect(flicker.state.requested_effect).toBe("cosmos");
+
+        // The bulb echoes the palette colour back as XY, which cannot be compared with our RGB command.
+        const crossSpace = reconcileStateReport("0x01", {state: "ON", color: {x: 0.24, y: 0.1}}, store, 60_100);
+        expect(crossSpace.action).toBe("kept");
+        expect(crossSpace.state.requested_effect).toBe("cosmos");
+
+        const outgoing: Record<string, unknown> = {state: "ON", effect: "candle", brightness: 140};
+        expect(normalizeMessageBeforePublish(legacyHue, outgoing, store, DEFAULT_CONFIG)).toBe(true);
+        expect(outgoing.effect).toBe("cosmos");
+    });
+
+    it("clears when a comparable external color change contradicts the effect", () => {
+        const ikea = createIkeaRgbBulb("0x02", "IKEA", []);
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "cosmos"})!,
+            discoverDeviceCapabilities(ikea, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        const store = new LogicalStateStore();
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+        const echo = reconcileStateReport(
+            "0x02",
+            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
+            store,
+            1100,
+        );
+        expect(echo.action).toBe("confirmed");
+
+        // Same colour space, outside the echo window: a genuine external override still clears.
+        const external = reconcileStateReport("0x02", {state: "ON", color: {r: 0, g: 255, b: 0}}, store, 20_000);
+        expect(external.action).toBe("cleared");
+        expect(external.state.requested_effect).toBeNull();
+    });
+
     it("clears logical effect on external manual color change, turn off, or unavailability", () => {
         const ikea = createIkeaRgbBulb("0x02", "IKEA", []);
         const plan = resolveEffectForDevice(

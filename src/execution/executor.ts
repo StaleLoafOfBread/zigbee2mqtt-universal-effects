@@ -1,10 +1,10 @@
 import {randomUUID} from "node:crypto";
 import {discoverDeviceCapabilities} from "../capabilities/discovery.js";
-import {CAPABILITY_CACHE_TTL_MS} from "../constants/index.js";
+import {CAPABILITY_CACHE_TTL_MS, LIGHT_PROPERTY, LIGHT_STATES} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
-import {getEffectDefinition} from "../effects/definitions.js";
+import {getEffectDefinition, isAnimatedEffect} from "../effects/definitions.js";
 import {toStandardSetTopic} from "../extension/topic.js";
-import {selectPaletteColor} from "../resolution/color.js";
+import {colorToPayloadValue, selectPaletteColor} from "../resolution/color.js";
 import {resolveEffectForDevice} from "../resolution/resolver.js";
 import type {LogicalStateStore} from "../state/logical-state.js";
 import type {CompatibilityOverrideRule, DeviceCapabilities} from "../types/capabilities.js";
@@ -20,12 +20,43 @@ import type {
     ResolvedEffectPlan,
 } from "../types/execution.js";
 import type {KeyValue, Z2MDevice, Z2MEntity, Z2MEventBus, Z2MGroup, Z2MState, Z2MZigbee} from "../types/z2m.js";
+import {PaletteCycleScheduler} from "./palette-cycle.js";
 import {planExecutionBatches} from "./grouping.js";
 
 export interface ExecuteRequestOptions {
     readonly endpointName?: string;
     readonly randomFn?: () => number;
     readonly now?: number;
+}
+
+/**
+ * Builds one palette-cycle colour step from the plan's own payload, so brightness and passthrough
+ * properties survive while the previous colour and any colour temperature are replaced.
+ */
+function buildCycleTickPayload(
+    plan: ResolvedEffectPlan,
+    color: NormalizedColor,
+    transitionSeconds: number,
+): PhysicalCommandPayload {
+    const payload: PhysicalCommandPayload = {
+        state: LIGHT_STATES.ON,
+        color: colorToPayloadValue(color),
+        transition: transitionSeconds,
+    };
+
+    for (const [key, value] of Object.entries(plan.payload)) {
+        if (
+            key === LIGHT_PROPERTY.STATE ||
+            key === LIGHT_PROPERTY.COLOR ||
+            key === LIGHT_PROPERTY.COLOR_TEMP ||
+            key === LIGHT_PROPERTY.TRANSITION
+        ) {
+            continue;
+        }
+        payload[key] = value;
+    }
+
+    return payload;
 }
 
 /**
@@ -82,8 +113,11 @@ export interface EffectExecutorDependencies {
 
 export class EffectExecutor {
     private readonly capabilityCache = new Map<string, CachedCapabilities>();
+    private readonly paletteCycles: PaletteCycleScheduler;
 
-    constructor(private readonly deps: EffectExecutorDependencies) {}
+    constructor(private readonly deps: EffectExecutorDependencies) {
+        this.paletteCycles = new PaletteCycleScheduler(this.deps.diagnostics);
+    }
 
     /**
      * Returns cached capabilities for a device, discovering them at most once per device until
@@ -222,7 +256,9 @@ export class EffectExecutor {
         request: EffectRequestParameters,
         randomFn?: () => number,
     ): {readonly color?: NormalizedColor; readonly strategy?: PaletteSelectionStrategy} {
-        if (!targetGroup || request.color !== undefined) {
+        // Animated palettes give every bulb its own random start colour, so a group-consistent
+        // colour would flatten the effect into one uniform colour.
+        if (!targetGroup || request.color !== undefined || isAnimatedEffect(request.effect)) {
             return {};
         }
 
@@ -238,6 +274,99 @@ export class EffectExecutor {
         };
     }
 
+    /**
+     * Registers a per-device palette cycle for every animated plan that actually applied a colour
+     * and whose command succeeded. Bulbs that fell back to tunable white, brightness, or on/off keep
+     * their static result: there is no colour to cycle through.
+     */
+    private startEffectCycles(
+        plans: readonly ResolvedEffectPlan[],
+        results: readonly ExecutionCommandResult[],
+        randomFn: () => number,
+    ): void {
+        const succeededDeviceIds = new Set<string>();
+        for (const result of results) {
+            if (!result.success) {
+                continue;
+            }
+            for (const plan of result.batch.memberPlans) {
+                succeededDeviceIds.add(plan.deviceId);
+            }
+        }
+
+        for (const plan of plans) {
+            if (plan.renderingStrategy !== "static_rgb" || !isAnimatedEffect(plan.requestedEffect)) {
+                continue;
+            }
+            if (!succeededDeviceIds.has(plan.deviceId)) {
+                continue;
+            }
+
+            const effectDef = getEffectDefinition(plan.requestedEffect);
+            if (!effectDef) {
+                continue;
+            }
+
+            this.paletteCycles.start(
+                plan.deviceId,
+                plan.requestedEffect,
+                effectDef.palette,
+                plan.selectedColor,
+                (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
+                randomFn,
+            );
+        }
+    }
+
+    /** Sends one palette-cycle colour step for a single bulb and reports a failed step. */
+    private async applyCycleColor(
+        plan: ResolvedEffectPlan,
+        color: NormalizedColor,
+        transitionSeconds: number,
+    ): Promise<void> {
+        const payload = buildCycleTickPayload(plan, color, transitionSeconds);
+        // The step replaces the colour model, so a colour temperature from the original request
+        // must not stay behind as an expectation the bulb can now contradict.
+        const tickPlan: ResolvedEffectPlan = {
+            ...plan,
+            payload,
+            selectedColor: color,
+            selectedColorTemperatureMireds: undefined,
+        };
+        const result = await this.dispatchBatch(
+            {
+                kind: "individual",
+                targetId: plan.deviceId,
+                targetName: plan.friendlyName,
+                endpointName: plan.endpointName,
+                payload,
+                memberPlans: [tickPlan],
+                skippedByDeduplication: false,
+            },
+            Date.now(),
+        );
+
+        if (!result.success) {
+            this.deps.diagnostics.warn(
+                `Palette cycle (${plan.requestedEffect}) step failed for '${plan.friendlyName}': ` +
+                    `${result.error ?? "unknown error"}`,
+            );
+        }
+    }
+
+    /**
+     * Stops the palette cycle for one device, or for every device when no id is given. Called when
+     * the owning entity gets another request, is manually controlled, turns off, is reported
+     * offline, is removed, or when the extension stops.
+     */
+    public cancelEffectCycle(deviceId?: string): void {
+        if (deviceId === undefined) {
+            this.paletteCycles.cancelAll();
+            return;
+        }
+        this.paletteCycles.cancel(deviceId);
+    }
+
     public async execute(
         entity: Z2MEntity,
         request: EffectRequestParameters,
@@ -248,6 +377,12 @@ export class EffectExecutor {
         const targetGroup = isGroup ? entity : undefined;
         const availableGroups = [...this.deps.zigbee.groupsIterator()];
         const targetDevices: Z2MDevice[] = isGroup ? [...entity.membersDevices()] : [entity];
+
+        // Any new request replaces what these entities were running, including a fresh animated
+        // request, whose cycle is registered again once its commands have been dispatched.
+        for (const device of targetDevices) {
+            this.paletteCycles.cancel(device.ieeeAddr);
+        }
 
         const unavailableDeviceIds: string[] = [];
         const availableDevices: Z2MDevice[] = [];
@@ -298,6 +433,8 @@ export class EffectExecutor {
         for (const batch of batches) {
             results.push(await this.dispatchBatch(batch, now));
         }
+
+        this.startEffectCycles(resolvedPlans, results, options.randomFn ?? Math.random);
 
         const countedCommand = (kind: ExecutionBatch["kind"]): number =>
             results.filter((r) => r.success && !r.batch.skippedByDeduplication && r.batch.kind === kind).length;
