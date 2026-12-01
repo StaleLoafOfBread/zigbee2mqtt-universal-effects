@@ -29,8 +29,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  generate:
-    name: Generate docs/effect-mapping.md
+  # Pull requests only prove the generator still runs. This job never receives a write token.
+  verify:
+    name: Generate docs (read-only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # Builds the bundle the generator reads, so the doc always describes the shipped code.
+      - run: npm run docs:effects
+
+  # The only job with push access, and it runs only for main pushes and main dispatches.
+  commit:
+    name: Regenerate and commit on main
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -44,18 +66,15 @@ jobs:
 
       # Start from the newest main so a queued run cannot publish a doc built from an older tree.
       - name: Sync to the newest main
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           git fetch origin main
           git reset --hard origin/main
 
       - run: npm ci
 
-      # Builds the bundle the generator reads, so the doc always describes the shipped code.
       - run: npm run docs:effects
 
       - name: Commit the regenerated doc
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           git add docs/effect-mapping.md docs/effect-palettes
           if git diff --cached --quiet; then
