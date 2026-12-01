@@ -9,7 +9,7 @@
  *
  * Usage: npm run docs:effects
  */
-import {mkdir, readdir, unlink, writeFile} from "node:fs/promises";
+import {mkdir, readdir, readFile, unlink, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 
@@ -53,6 +53,8 @@ const BUNDLE_EXPORTS = [
     "EFFECT_CYCLE_TIMING",
     "ZIGBEE_LIMITS",
     "DEFAULT_CONFIG",
+    "DEVICE_OVERRIDE_SETTINGS",
+    "GROUP_OVERRIDE_SETTINGS",
     "resolveEffectForDevice",
     "isAnimatedEffect",
     "percentToBrightness",
@@ -91,6 +93,8 @@ const {
     EFFECT_CYCLE_TIMING,
     ZIGBEE_LIMITS,
     DEFAULT_CONFIG,
+    DEVICE_OVERRIDE_SETTINGS,
+    GROUP_OVERRIDE_SETTINGS,
     resolveEffectForDevice,
     isAnimatedEffect,
     percentToBrightness,
@@ -136,11 +140,14 @@ function stripWidth(colorCount) {
 }
 
 function renderStrip(colors) {
+    // The hairline stroke keeps a white swatch visible against the page background; it is inset by
+    // half a pixel so it stays inside the swatch instead of being clipped at the strip's edge.
     const rects = colors
         .map(
             (color, index) =>
-                `<rect x="${index * SWATCH_WIDTH_PX}" y="0" width="${SWATCH_WIDTH_PX - SWATCH_GAP_PX}" ` +
-                `height="${SWATCH_HEIGHT_PX}" rx="3" fill="${toHex(color)}"/>`,
+                `<rect x="${index * SWATCH_WIDTH_PX + 0.5}" y="0.5" ` +
+                `width="${SWATCH_WIDTH_PX - SWATCH_GAP_PX - 1}" height="${SWATCH_HEIGHT_PX - 1}" ` +
+                `rx="3" fill="${toHex(color)}" stroke="rgba(0,0,0,0.25)"/>`,
         )
         .join("");
     const width = stripWidth(colors.length);
@@ -150,11 +157,14 @@ function renderStrip(colors) {
     );
 }
 
-/** Inline `<img>` is the only way GitHub renders colour inside a table cell. */
+/**
+ * Inline `<img>` is the only way GitHub renders colour inside a table cell. Only the width is set:
+ * a `height` attribute would stop the image scaling proportionally when a narrow screen caps it.
+ */
 function swatchImage(definition, colorCount, suffix, alt) {
     return (
         `<img src="effect-palettes/${definition.name}${suffix}.svg" alt="${alt}" ` +
-        `width="${stripWidth(colorCount)}" height="${SWATCH_HEIGHT_PX}">`
+        `width="${stripWidth(colorCount)}">`
     );
 }
 
@@ -317,6 +327,133 @@ function buildEffectSection(definition) {
     ].join("\n");
 }
 
+const DEVICE_PROFILES_PATH = path.join(PROJECT_ROOT, "scripts", "device-profiles.json");
+
+/** Capability snapshots of real bulbs, captured once and committed so the docs stay reproducible. */
+async function readDeviceProfiles() {
+    const parsed = JSON.parse(await readFile(DEVICE_PROFILES_PATH, "utf8"));
+    if (!Array.isArray(parsed.profiles) || parsed.profiles.length === 0) {
+        throw new Error("scripts/device-profiles.json must define a non-empty 'profiles' array.");
+    }
+    for (const profile of parsed.profiles) {
+        for (const key of ["label", "devices", "capabilities"]) {
+            if (profile[key] === undefined) {
+                throw new Error(`Device profile '${profile.label ?? "?"}' is missing '${key}'.`);
+            }
+        }
+    }
+    return parsed;
+}
+
+function buildOverrideSection() {
+    const header = ["| Setting | Type | Default | What it changes |", "| --- | --- | --- | --- |"];
+    const rows = (settings) =>
+        settings.map(
+            (setting) =>
+                `| ${code(setting.key)} | ${setting.type} | ` +
+                `${setting.defaultValue === undefined ? "\u2014" : code(setting.defaultValue)} | ` +
+                `${setting.description} |`,
+        );
+
+    return [
+        "## Per-device overrides",
+        "",
+        "Discovery covers the common case, but a bulb that misreports itself, or a native effect you " +
+            "never want it to run, is fixed per device instead of in code. Every setting below lives " +
+            "under `device_overrides.<device friendly name>` in `universal_effects.json`; unset keys " +
+            "keep the discovered value.",
+        "",
+        ...header,
+        ...rows(DEVICE_OVERRIDE_SETTINGS),
+        "",
+        "Groups accept the palette selection keys under `group_overrides.<group friendly name>`:",
+        "",
+        ...header,
+        ...rows(GROUP_OVERRIDE_SETTINGS),
+        "",
+        "```json",
+        "{",
+        '  "device_overrides": {',
+        '    "Kitchen Table 01": {',
+        '      "preferred_substitutions": {"halloween": "fireplace"},',
+        '      "palette_selection": {"strategy": "first"}',
+        "    }",
+        "  },",
+        '  "group_overrides": {',
+        '    "Living Room": {"palette_selection": {"group_consistent": true}}',
+        "  }",
+        "}",
+        "```",
+        "",
+    ].join("\n");
+}
+
+/** A native tier that runs the requested effect needs no parenthetical; a substitute does. */
+function renderTierCell(plan, requestedEffect) {
+    return plan.physicalEffect === null || plan.physicalEffect === requestedEffect
+        ? code(plan.renderingStrategy)
+        : `${code(plan.renderingStrategy)} (${code(plan.physicalEffect)})`;
+}
+
+function buildDeviceSection({source, profiles}) {
+    const profileRows = profiles.map((profile) => {
+        const capabilities = profile.capabilities;
+        const range = capabilities.colorTempRange;
+        const kelvin = capabilities.colorTempKelvin;
+        const kelvinRange =
+            kelvin !== undefined
+                ? `${kelvin.min}\u2013${kelvin.max} K`
+                : range === undefined
+                  ? "\u2014"
+                  : `${Math.floor(1_000_000 / range.maxMireds)}\u2013` +
+                    `${Math.floor(1_000_000 / range.minMireds)} K`;
+        return (
+            `| ${profile.label} | ${profile.devices} | ${capabilities.supportsColor ? "yes" : "no"} | ` +
+            `${kelvinRange} | ${capabilities.supportedNativeEffects.length} | ` +
+            `${capabilities.colorModifiableEffects.length} |`
+        );
+    });
+
+    const matrixRows = UNIVERSAL_EFFECTS.map((name) => {
+        const cells = profiles.map((profile) => {
+            const outcome = resolveEffectForDevice(
+                {effect: name, passthroughProperties: {}},
+                profile.capabilities,
+                {config: DEFAULT_CONFIG, randomFn: () => 0},
+            );
+            if (!outcome.ok) {
+                throw new Error(
+                    `The device profile '${profile.label}' could not render '${name}': ${outcome.reason}`,
+                );
+            }
+            return renderTierCell(outcome.plan, name);
+        });
+        return `| ${code(name)} | ${cells.join(" | ")} |`;
+    });
+
+    return [
+        "## How it renders on real bulbs",
+        "",
+        "The tier is decided per bulb, so the same request looks different on each of these. The " +
+            "profiles are capability snapshots captured from a live Zigbee2MQTT and Home Assistant " +
+            "installation, and every cell is produced by running the shipped resolver against them.",
+        "",
+        `_${source}_`,
+        "",
+        "| Bulb profile | Devices | Colour | White range | Native effects | Tintable natives |",
+        "| --- | --- | --- | --- | --- | --- |",
+        ...profileRows,
+        "",
+        `| Effect | ${profiles.map((profile) => profile.label).join(" | ")} |`,
+        `| --- |${profiles.map(() => " --- |").join("")}`,
+        ...matrixRows,
+        "",
+        "A cell names the tier the bulb stops at. An effect in parentheses is the native effect the " +
+            "bulb runs instead of the requested one, with the palette colour applied as its tint.",
+        "",
+    ].join("\n");
+}
+
 /** One effect, walked through the bulb capabilities the resolution tiers are meant for. */
 const WORKED_EXAMPLE_EFFECT = "fireplace";
 
@@ -399,6 +536,19 @@ function buildWorkedExample() {
         );
     });
 
+    const fallbackMireds = kelvinToMireds(definition.fallbackColorTempKelvin);
+    const clampedMireds = clamp(
+        fallbackMireds,
+        ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS,
+        ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS,
+    );
+    const whiteFallbackText =
+        clampedMireds === fallbackMireds
+            ? `${fallbackMireds} mireds, inside this bulb's ` +
+              `${ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS}\u2013${ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS} range`
+            : `${clampedMireds} mireds, clamped from ${fallbackMireds} by this bulb's ` +
+              `${ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS}\u2013${ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS} range`;
+
     return [
         "## A worked example",
         "",
@@ -413,16 +563,8 @@ function buildWorkedExample() {
         `The RGB bulb receives the effect's first palette colour, ${code(toHex(definition.palette[0]))}, ` +
             `at ${definition.defaultBrightnessPct}% brightness. The tunable-white bulb cannot show a ` +
             "colour, so it receives the effect's fallback white point, " +
-            `${definition.fallbackColorTempKelvin} K ` +
-            `(${kelvinToMireds(definition.fallbackColorTempKelvin)} mireds), clamped to the example ` +
-            `bulb's ${ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS}\u2013${ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS} mireds ` +
-            `range and therefore sent as ` +
-            `${clamp(
-                kelvinToMireds(definition.fallbackColorTempKelvin),
-                ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS,
-                ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS,
-            )} mireds, ` +
-            `at the fallback brightness of ${definition.fallbackColorTempBrightnessPct}%. The dimmer ` +
+            `${definition.fallbackColorTempKelvin} K (${whiteFallbackText}), at the fallback ` +
+            `brightness of ${definition.fallbackColorTempBrightnessPct}%. The dimmer ` +
             "receives only that brightness, " +
             "and the switch only turns on. A bulb that advertises " +
             `${code(WORKED_EXAMPLE_EFFECT)} itself stops a tier earlier: it runs its own hardware ` +
@@ -431,7 +573,7 @@ function buildWorkedExample() {
     ].join("\n");
 }
 
-function buildMarkdown(definitions) {
+function buildMarkdown(definitions, deviceProfiles) {
     return [
         "# Universal effect mapping",
         "",
@@ -454,7 +596,9 @@ function buildMarkdown(definitions) {
         "",
         buildNotes(),
         "",
+        buildOverrideSection(),
         buildWorkedExample(),
+        buildDeviceSection(deviceProfiles),
         "## Effects at a glance",
         "",
         buildGlanceTable(definitions),
@@ -499,11 +643,13 @@ async function main() {
         }
     }
 
+    const deviceProfiles = await readDeviceProfiles();
+
     await Promise.all([
         ...Array.from(swatchFiles, ([file, content]) =>
             writeFile(path.join(SWATCH_DIRECTORY, file), content, "utf8"),
         ),
-        writeFile(DOC_PATH, buildMarkdown(definitions), "utf8"),
+        writeFile(DOC_PATH, buildMarkdown(definitions, deviceProfiles), "utf8"),
     ]);
 
     console.log(
