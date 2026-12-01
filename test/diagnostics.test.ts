@@ -237,6 +237,65 @@ describe("Capability Discovery Explanations", () => {
         ]);
     });
 
+    it("puts the failure reason in the info line, not only in the debug report", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+
+        await diagnosticsFor(runtime, "Hue A", "cosmosz");
+
+        const infoMessages = runtime.logs.filter((entry) => entry.level === "info").map((entry) => entry.message);
+        expect(
+            infoMessages.some((message) =>
+                message.includes("strategy=none (Unsupported universal effect 'cosmosz'.)"),
+            ),
+        ).toBe(true);
+    });
+
+    it("logs a failed diagnostics reply instead of dropping it", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.mqtt.publish = async () => {
+            throw new Error("broker unavailable");
+        };
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Hue A/universal_effect",
+            message: JSON.stringify({diagnostics: true}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const errors = runtime.logs.filter((entry) => entry.level === "error").map((entry) => entry.message);
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain("diagnostics reply");
+        expect(errors[0]).toContain("broker unavailable");
+
+        await ext.stop();
+    });
+
+    it("answers a query addressed to an endpoint for the whole device", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Hue A/1/universal_effect",
+            message: JSON.stringify({diagnostics: "cosmos"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+        await ext.stop();
+
+        const reply = runtime.publishedMqtt.find(
+            (message) => message.topic === "zigbee2mqtt/Hue A/diagnostics",
+        );
+        expect(reply).toBeDefined();
+        const parsed = JSON.parse(reply!.payload) as ReplyShape;
+        expect(parsed.explanations).toHaveLength(1);
+        expect(parsed.explanations[0]?.resolution?.selectedStrategy).toBe("native");
+    });
+
     it("explains why an empty group has nothing to report", async () => {
         const group = createMockGroup(9, "Empty Group", []);
         const runtime = createMockRuntime([], [group]);

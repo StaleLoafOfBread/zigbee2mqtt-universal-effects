@@ -125,9 +125,11 @@ The extension sends no light commands in response, and publishes the answer to `
 }
 ```
 
-`explanations` holds one entry per device: a device answers for itself, and a group answers for every member, because a mixed group can resolve the same effect differently per bulb. Each entry reports the capabilities discovery found, `available` (an offline device is skipped by execution, so its strategy is theoretical), and `resolution` — the strategy selected plus every stronger tier with the reason it was rejected. The real `capabilities` object also carries `deviceId`, `manufacturer`, `modelId`, `firmwareVersion`, the individual `supports*` flags, `endpoints` and `groupIds`.
+`explanations` holds one entry per device: a device answers for itself, and a group answers for every member, because a mixed group can resolve the same effect differently per bulb. A query addressed to a single endpoint still answers for the whole device. Each entry reports the capabilities discovery found, `available`, and `resolution` — the strategy selected plus every stronger tier with the reason it was rejected. The real `capabilities` object also carries `deviceId`, `manufacturer`, `modelId`, `firmwareVersion`, the individual `supports*` flags, `endpoints` and `groupIds`.
 
-`resolution` is absent for a discovery-only query: send `{"diagnostics": true}` (or any non-string) to get facts without a strategy. An unknown effect name, or a device that is not a light, comes back with a `reason` instead of a strategy. A group with no members replies with an empty `explanations` list and a `reason`.
+`available` is what Zigbee2MQTT last reported, and a device that has never reported availability counts as available. Execution skips offline devices, so their strategy is theoretical.
+
+`resolution` is absent for a discovery-only query: send `{"diagnostics": true}` — any value that is not a non-empty string works — to get facts without a strategy. An unknown effect name, or a device that is not a light, comes back with a `reason` instead of a strategy; at the default log level that reason appears in the `Discovered …` line as `strategy=none (…)`. A group with no members replies with an empty `explanations` list and a `reason`.
 
 **Logging.** At the default `logging.level: info` each device produces one line, so a large group does not flood the log:
 

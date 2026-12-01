@@ -196,11 +196,17 @@ export class DiagnosticLogger {
         }
 
         const caps = explanation.capabilities;
-        const strategy = explanation.resolution?.selectedStrategy;
+        const resolution = explanation.resolution;
+        // A typo'd effect name is the common failure, so the reason belongs in the info line too.
+        const strategy = !resolution
+            ? "not requested"
+            : resolution.selectedStrategy
+              ? STRATEGY_DISPLAY_LABELS[resolution.selectedStrategy]
+              : `none (${resolution.reason ?? "unknown"})`;
+
         this.info(
             `Discovered '${caps.friendlyName}': modes=[${caps.supportedColorModes.join(", ")}], ` +
-                `native=[${caps.supportedNativeEffects.join(", ")}], ` +
-                `strategy=${strategy ? STRATEGY_DISPLAY_LABELS[strategy] : "none"}` +
+                `native=[${caps.supportedNativeEffects.join(", ")}], strategy=${strategy}` +
                 (explanation.available ? "" : ", offline"),
         );
     }

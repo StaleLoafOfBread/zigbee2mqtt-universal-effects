@@ -92,7 +92,7 @@ export class EffectExecutor {
      *
      * Lifecycle events are the fast path; the TTL covers Zigbee2MQTT builds that never emit them.
      */
-    public getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
+    private getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
         const cached = this.capabilityCache.get(device.ieeeAddr);
         if (cached && now - cached.discoveredAt < CAPABILITY_CACHE_TTL_MS) {
             return cached.capabilities;
