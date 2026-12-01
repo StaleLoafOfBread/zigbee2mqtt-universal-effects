@@ -79,6 +79,16 @@ Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z
 }
 ```
 
+### Diagnosing a device
+
+To see what capability discovery found for a light and why it uses the rendering strategy it does (for example why a bulb fell back to brightness-only), publish a diagnostics query to the entity's universal effect topic:
+
+```bash
+mosquitto_pub -t 'zigbee2mqtt/Living Room Lamp/universal_effect' -m '{"diagnostics": "cosmos"}'
+```
+
+The extension sends no light commands in response, and publishes its answer to `zigbee2mqtt/<entity>/diagnostics`: the discovered color modes, advertised and overridden effects, applied overrides, and each of the six rendering tiers in the order they were tried — marked `selected`, or `rejected` with the reason. Include an effect name to explain that effect's resolution; send `{"diagnostics": true}` for discovery facts alone.
+
 ## Development
 
 ```bash

@@ -17,7 +17,7 @@ import {
     reconcileStateReport,
 } from "../state/normalization.js";
 import type {UniversalEffectsConfig} from "../types/config.js";
-import type {CommandTransport, ExecutionReport} from "../types/execution.js";
+import type {CommandTransport, DiscoveryExplanation, ExecutionReport} from "../types/execution.js";
 import type {
     KeyValue,
     Z2MDevice,
@@ -221,6 +221,28 @@ export class UniversalLightEffectsExtension {
         }
     }
 
+    /**
+     * Explains what capability discovery found for an entity and, when an effect is named, which
+     * rendering strategy it resolves to and why stronger strategies were rejected. Read-only: it
+     * consults the same capability cache the executor uses and sends no commands.
+     */
+    public explainCapabilities(entity: Z2MEntity, requestedEffect?: string): DiscoveryExplanation {
+        const now = Date.now();
+        const request = requestedEffect === undefined ? undefined : parseEffectRequest({effect: requestedEffect});
+
+        if (entity.isDevice()) {
+            return this.executor.explainDevice(entity, now, request);
+        }
+
+        // A group has no capabilities of its own; report the first member's view, which is what a
+        // group request to a uniform group resolves against.
+        const [firstMember] = [...entity.membersDevices()];
+        if (!firstMember) {
+            throw new Error(`Group '${entity.name}' has no member devices to explain.`);
+        }
+        return this.executor.explainDevice(firstMember, now, request);
+    }
+
     public async executeUniversalEffect(
         entity: Z2MEntity,
         payload: KeyValue,
@@ -258,6 +280,23 @@ export class UniversalLightEffectsExtension {
         const standardTopic = toStandardSetTopic(this.baseTopic, entity.name, endpointName);
         this.stateStore.markInternalCommandDispatched(standardTopic, rawMessage);
         this.eventBus.emitMQTTMessage({topic: standardTopic, message: rawMessage});
+    }
+
+    private answerDiagnostics(entity: Z2MEntity, query: unknown): void {
+        const requestedEffect = typeof query === "string" && query.trim().length > 0 ? query.trim() : undefined;
+        const response = {
+            entity: entity.name,
+            ...(requestedEffect === undefined ? {} : {effect: requestedEffect}),
+            explanation: this.explainCapabilities(entity, requestedEffect),
+        };
+        this.diagnostics.info(`Diagnostics requested for '${entity.name}'.`);
+
+        // Best effort: the reply is what a user asked for, so a failed publish is logged, not thrown.
+        this.runEventHandler("diagnostics reply", entity.name, () =>
+            this.mqtt.publish(`${entity.name}/${TOPIC_CONSTANTS.DIAGNOSTICS_SEGMENT}`, JSON.stringify(response), {
+                baseTopic: this.baseTopic,
+            }),
+        );
     }
 
     /**
@@ -328,6 +367,13 @@ export class UniversalLightEffectsExtension {
         const payload = parseJsonObject(data.message);
         if (!payload) {
             this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
+            return;
+        }
+
+        const diagnosticQuery = payload[LIGHT_PROPERTY.DIAGNOSTICS];
+        if (diagnosticQuery !== undefined) {
+            // Answer on `<base_topic>/<entity>/diagnostics` instead of controlling the light.
+            this.answerDiagnostics(parsedTopic.entity, diagnosticQuery);
             return;
         }
 

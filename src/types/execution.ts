@@ -59,6 +59,26 @@ export interface ExecutionReport {
     readonly failedCount: number;
 }
 
+/**
+ * Why resolution settled on the rendering strategy it chose: the tier it stopped at, the tiers it
+ * rejected, and the capability facts behind those rejections.
+ */
+export interface ResolutionExplanation {
+    readonly selectedStrategy: RenderingStrategy;
+    readonly steps: readonly ResolutionStep[];
+}
+
+export interface ResolutionStep {
+    readonly strategy: RenderingStrategy;
+    readonly outcome: "selected" | "rejected";
+    readonly reason?: string;
+}
+
+export interface DiscoveryExplanation {
+    readonly capabilities: DeviceCapabilities;
+    readonly resolution?: ResolutionExplanation;
+}
+
 export interface CommandTransport {
     sendDeviceCommand(
         deviceId: string,

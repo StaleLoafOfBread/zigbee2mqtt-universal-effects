@@ -63,7 +63,7 @@ export {
     reconcileStateReport,
 } from "./state/normalization.js";
 
-export {DiagnosticLogger, formatExecutionReport} from "./diagnostics/logger.js";
+export {DiagnosticLogger, formatDiscoveryExplanation, formatExecutionReport} from "./diagnostics/logger.js";
 export {extractLightDiscoveryRelativeTopic, patchLightDiscoveryMessage} from "./extension/discovery.js";
 export {
     parseAvailabilityTopic,

@@ -1,5 +1,5 @@
 import type {LogLevel, NormalizedColor} from "../types/effects.js";
-import type {ExecutionReport, ResolvedEffectPlan} from "../types/execution.js";
+import type {DiscoveryExplanation, ExecutionReport, ResolvedEffectPlan} from "../types/execution.js";
 import type {Z2MLogger} from "../types/z2m.js";
 
 const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
@@ -92,6 +92,59 @@ export function formatExecutionReport(report: ExecutionReport, includeDebugDetai
     return lines.join("\n");
 }
 
+function formatEffectsList(effects: readonly string[]): string {
+    return effects.length === 0 ? "none" : `[${effects.join(", ")}]`;
+}
+
+/**
+ * Renders a discovery answer: everything capability discovery found, then (when an effect was
+ * asked about) each rendering tier in the order it was attempted, with Why a stronger tier lost.
+ */
+export function formatDiscoveryExplanation(explanation: DiscoveryExplanation): string {
+    const caps = explanation.capabilities;
+    const lines: string[] = [
+        `Capability discovery for '${caps.friendlyName}':`,
+        `    Device: ${caps.deviceId}`,
+        `    Model: ${caps.manufacturer ?? "unknown"} ${caps.definitionModel ?? caps.modelId ?? "unknown"}`,
+        `    Firmware: ${caps.firmwareVersion ?? "unknown"}`,
+        `    Light: ${caps.isLight ? "yes" : "no"}`,
+        `    Color modes: [${caps.supportedColorModes.join(", ")}]`,
+        `    On/off: ${caps.supportsOnOff ? "yes" : "no"}, brightness: ${caps.supportsBrightness ? "yes" : "no"}, ` +
+            `color: ${caps.supportsColor ? "yes" : "no"}, color temperature: ${caps.supportsColorTemp ? "yes" : "no"}`,
+    ];
+
+    if (caps.colorTempRange) {
+        lines.push(`    Color temperature range: ${caps.colorTempRange.minMireds}-${caps.colorTempRange.maxMireds} mireds`);
+    }
+
+    lines.push(
+        `    Advertised effects: ${formatEffectsList(caps.advertisedEffects)}`,
+        `    Supported native effects: ${formatEffectsList(caps.supportedNativeEffects)}`,
+        `    Unsupported native effects: ${formatEffectsList(caps.unsupportedNativeEffects)}`,
+        `    Color-modifiable effects: ${formatEffectsList(caps.colorModifiableEffects)}`,
+        `    Applied overrides: ${formatEffectsList(caps.appliedOverrides)}`,
+        `    Endpoints: ${formatEffectsList(caps.endpoints)}`,
+        `    Group IDs: ${formatEffectsList(caps.groupIds.map(String))}`,
+    );
+
+    const resolution = explanation.resolution;
+    if (!resolution) {
+        return lines.join("\n");
+    }
+
+    lines.push("", "    Rendering strategy:");
+    for (const step of resolution.steps) {
+        const label = STRATEGY_DISPLAY_LABELS[step.strategy];
+        lines.push(
+            step.outcome === "selected"
+                ? `        selected   ${label}`
+                : `        rejected   ${label}: ${step.reason ?? "not viable for this device"}`,
+        );
+    }
+
+    return lines.join("\n");
+}
+
 export class DiagnosticLogger {
     constructor(
         private readonly logger: Z2MLogger | undefined,
@@ -125,6 +178,10 @@ export class DiagnosticLogger {
         if (this.shouldLog("error")) {
             this.logger?.error(`[universal-effects] ${message}`);
         }
+    }
+
+    public logDiscoveryExplanation(explanation: DiscoveryExplanation): void {
+        this.info(formatDiscoveryExplanation(explanation));
     }
 
     public logExecutionReport(report: ExecutionReport): void {

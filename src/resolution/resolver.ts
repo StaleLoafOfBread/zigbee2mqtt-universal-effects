@@ -8,9 +8,10 @@ import type {
     EffectRequestParameters,
     NormalizedColor,
     PaletteSelectionStrategy,
+    RenderingStrategy,
     UniversalEffectName,
 } from "../types/effects.js";
-import type {PhysicalCommandPayload, ResolvedEffectPlan} from "../types/execution.js";
+import type {PhysicalCommandPayload, ResolutionExplanation, ResolutionStep, ResolvedEffectPlan} from "../types/execution.js";
 import {
     clampMireds,
     colorToPayloadValue,
@@ -30,11 +31,13 @@ export interface ResolveEffectOptions {
 export interface ResolveEffectFailure {
     readonly ok: false;
     readonly reason: string;
+    readonly explanation?: ResolutionExplanation;
 }
 
 export interface ResolveEffectSuccess {
     readonly ok: true;
     readonly plan: ResolvedEffectPlan;
+    readonly explanation: ResolutionExplanation;
 }
 
 export type ResolveEffectOutcome = ResolveEffectSuccess | ResolveEffectFailure;
@@ -404,6 +407,68 @@ function tryResolveOnOff(
     };
 }
 
+interface ResolutionTier {
+    readonly strategy: RenderingStrategy;
+    readonly resolve: (
+        effectDef: EffectDefinition,
+        request: EffectRequestParameters,
+        capabilities: DeviceCapabilities,
+        options: ResolveEffectOptions,
+    ) => ResolvedEffectPlan | undefined;
+    readonly describeRejection: (capabilities: DeviceCapabilities) => string;
+}
+
+/**
+ * The 6-tier priority order, in the order they are attempted. Each tier carries the reason it
+ * declines a device so a resolution can report why a request fell through to a weaker strategy.
+ */
+const RESOLUTION_TIERS: readonly ResolutionTier[] = [
+    {
+        strategy: "native",
+        resolve: (effectDef, request, capabilities, options) =>
+            tryResolveNative(effectDef, request, capabilities, options.endpointName),
+        describeRejection: (capabilities) =>
+            capabilities.advertisedEffects.length === 0
+                ? "The device exposes no native effect list."
+                : `The device advertises no supported native effect for this request ` +
+                  `(advertised: [${capabilities.advertisedEffects.join(", ")}], ` +
+                  `unsupported: [${capabilities.unsupportedNativeEffects.join(", ")}]).`,
+    },
+    {
+        strategy: "native_substitution",
+        resolve: (effectDef, request, capabilities, options) =>
+            tryResolveNativeSubstitution(effectDef, request, capabilities, options),
+        describeRejection: (capabilities) =>
+            capabilities.supportedNativeEffects.length === 0
+                ? "No supported native effect is available to substitute."
+                : `None of the preferred substitutes [${capabilities.supportedNativeEffects.join(", ")}] ` +
+                  "is compatible with this request (color support or color modification required).",
+    },
+    {
+        strategy: "static_rgb",
+        resolve: (effectDef, request, capabilities, options) =>
+            tryResolveStaticRgb(effectDef, request, capabilities, options),
+        describeRejection: () => "The device has no color capability, so no static color can be set.",
+    },
+    {
+        strategy: "tunable_white",
+        resolve: (effectDef, request, capabilities, options) =>
+            tryResolveTunableWhite(effectDef, request, capabilities, options),
+        describeRejection: () => "The device has no color temperature capability.",
+    },
+    {
+        strategy: "brightness_only",
+        resolve: (effectDef, request, capabilities, options) =>
+            tryResolveBrightnessOnly(effectDef, request, capabilities, options),
+        describeRejection: () => "The device has no brightness capability.",
+    },
+    {
+        strategy: "on_off",
+        resolve: (effectDef, request, capabilities, options) => tryResolveOnOff(effectDef, request, capabilities, options),
+        describeRejection: () => "The device does not expose a light on/off capability.",
+    },
+];
+
 /**
  * Resolves a universal effect request for a single device using the 6-tier priority order:
  * 1. Native requested effect
@@ -433,20 +498,21 @@ export function resolveEffectForDevice(
         };
     }
 
-    const resolved =
-        tryResolveNative(effectDef, request, capabilities, options.endpointName) ??
-        tryResolveNativeSubstitution(effectDef, request, capabilities, options) ??
-        tryResolveStaticRgb(effectDef, request, capabilities, options) ??
-        tryResolveTunableWhite(effectDef, request, capabilities, options) ??
-        tryResolveBrightnessOnly(effectDef, request, capabilities, options) ??
-        tryResolveOnOff(effectDef, request, capabilities, options);
-
-    if (!resolved) {
-        return {
-            ok: false,
-            reason: `Device '${capabilities.friendlyName}' has no viable rendering capability for '${request.effect}'.`,
-        };
+    // Tiers are attempted in priority order; the first that yields a plan wins, so collecting
+    // a rejection reason for each earlier tier is what explains a fallback such as brightness-only.
+    const steps: ResolutionStep[] = [];
+    for (const tier of RESOLUTION_TIERS) {
+        const resolved = tier.resolve(effectDef, request, capabilities, options);
+        if (resolved) {
+            steps.push({strategy: tier.strategy, outcome: "selected"});
+            return {ok: true, plan: resolved, explanation: {selectedStrategy: tier.strategy, steps}};
+        }
+        steps.push({strategy: tier.strategy, outcome: "rejected", reason: tier.describeRejection(capabilities)});
     }
 
-    return {ok: true, plan: resolved};
+    return {
+        ok: false,
+        reason: `Device '${capabilities.friendlyName}' has no viable rendering capability for '${request.effect}'.`,
+        explanation: {selectedStrategy: "on_off", steps},
+    };
 }

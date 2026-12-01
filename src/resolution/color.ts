@@ -31,6 +31,7 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     LIGHT_PROPERTY.TRANSITION,
     LIGHT_PROPERTY.RESTART,
     LIGHT_PROPERTY.STATE,
+    LIGHT_PROPERTY.DIAGNOSTICS,
 ]);
 
 function clamp(value: number, min: number, max: number): number {

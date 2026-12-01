@@ -64,6 +64,8 @@ export const LIGHT_PROPERTY = {
     HS_COLOR: "hs_color",
     TRANSITION: "transition",
     RESTART: "restart",
+    /** Diagnostics query key; never part of a light command payload. */
+    DIAGNOSTICS: "diagnostics",
 } as const;
 
 export const TOPIC_CONSTANTS = {
@@ -73,6 +75,7 @@ export const TOPIC_CONSTANTS = {
     SET_SEGMENT: "set",
     GET_SEGMENT: "get",
     AVAILABILITY_SEGMENT: "availability",
+    DIAGNOSTICS_SEGMENT: "diagnostics",
     HA_LIGHT_COMPONENT: "light",
     HA_CONFIG_SEGMENT: "config",
     CONFIG_ENV_VAR: "Z2M_UNIVERSAL_EFFECTS_CONFIG",

@@ -12,6 +12,7 @@ import type {UniversalEffectsConfig} from "../types/config.js";
 import type {EffectRequestParameters, NormalizedColor, PaletteSelectionStrategy} from "../types/effects.js";
 import type {
     CommandTransport,
+    DiscoveryExplanation,
     ExecutionBatch,
     ExecutionCommandResult,
     ExecutionReport,
@@ -91,7 +92,7 @@ export class EffectExecutor {
      *
      * Lifecycle events are the fast path; the TTL covers Zigbee2MQTT builds that never emit them.
      */
-    private getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
+    public getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
         const cached = this.capabilityCache.get(device.ieeeAddr);
         if (cached && now - cached.discoveredAt < CAPABILITY_CACHE_TTL_MS) {
             return cached.capabilities;
@@ -105,6 +106,28 @@ export class EffectExecutor {
         );
         this.capabilityCache.set(device.ieeeAddr, {capabilities, discoveredAt: now});
         return capabilities;
+    }
+
+    /**
+     * Explains what discovery found for a device and, when an effect is given, which rendering
+     * strategy that effect resolves to and why every stronger strategy was rejected. This is the
+     * diagnostic entry point for questions such as why a bulb fell back to brightness-only.
+     */
+    public explainDevice(
+        device: Z2MDevice,
+        now: number,
+        request?: EffectRequestParameters,
+    ): DiscoveryExplanation {
+        const capabilities = this.getCapabilities(device, [...this.deps.zigbee.groupsIterator()], now);
+        if (!request) {
+            return {capabilities};
+        }
+
+        const outcome = resolveEffectForDevice(request, capabilities, {
+            config: this.deps.config,
+            randomFn: () => 0,
+        });
+        return {capabilities, resolution: outcome.explanation};
     }
 
     /**
