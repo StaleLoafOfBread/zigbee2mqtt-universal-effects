@@ -49,6 +49,12 @@ This produces:
 2. Copy `dist/universal-light-effects.mjs` into `<zigbee2mqtt_data>/external_extensions/universal-light-effects.mjs`.
 3. Restart Zigbee2MQTT.
 
+Zigbee2MQTT only republishes a discovery config when its payload changes, so a config that was
+published before the extension was installed would never be patched. On start the extension
+subscribes to the retained `homeassistant/light/+/+/config` topics and republishes each light config
+with the patched payload, so an existing install activates on the first restart and no retained
+topics need clearing.
+
 ### Optional Configuration
 
 Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z2M_UNIVERSAL_EFFECTS_CONFIG=/path/to/config.json`) so Zigbee2MQTT's strict `configuration.yaml` schema validator stays happy:

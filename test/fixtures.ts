@@ -328,6 +328,7 @@ export interface MockRuntime {
     readonly settings: Z2MSettings;
     readonly logger: Z2MLogger;
     readonly publishedMqtt: Array<{topic: string; payload: string; options?: Z2MMqttPublishOptions}>;
+    readonly subscribedTopics: readonly string[];
     readonly emittedMqttMessages: Z2MMqttMessageEvent[];
     readonly logs: Array<{level: string; message: string}>;
     readonly physicalStates: Map<string | number, KeyValue>;
@@ -360,6 +361,7 @@ export function createMockRuntime(
     const callbacksByKey = new Map<object, Array<{event: string; fn: (...args: unknown[]) => void}>>();
     const physicalStates = new Map<string | number, KeyValue>();
     const publishedMqtt: Array<{topic: string; payload: string; options?: Z2MMqttPublishOptions}> = [];
+    const subscribedTopics: string[] = [];
     const emittedMqttMessages: Z2MMqttMessageEvent[] = [];
     const logs: Array<{level: string; message: string}> = [];
     let extensionAdjuster: ((entity: Z2MEntity, message: KeyValue) => void) | undefined;
@@ -439,7 +441,9 @@ export function createMockRuntime(
             publishedMqtt.push({topic: fullTopic, payload, options});
             eventBus.emitMQTTMessagePublished({topic: fullTopic, payload, options});
         },
-        subscribe: async () => {},
+        subscribe: async (topic) => {
+            subscribedTopics.push(topic);
+        },
         unsubscribe: async () => {},
     };
 
@@ -493,6 +497,7 @@ export function createMockRuntime(
         settings,
         logger,
         publishedMqtt,
+        subscribedTopics,
         emittedMqttMessages,
         logs,
         physicalStates,

@@ -35,7 +35,7 @@ import type {
     Z2MZigbee,
 } from "../types/z2m.js";
 import {isRecord} from "../utils/guards.js";
-import {patchLightDiscoveryMessage} from "./discovery.js";
+import {extractLightDiscoveryRelativeTopic, patchLightDiscoveryMessage} from "./discovery.js";
 import {parseAvailabilityTopic, parseCommandTopic, toStandardSetTopic} from "./topic.js";
 
 function parseJsonObject(raw: string): KeyValue | undefined {
@@ -195,6 +195,13 @@ export class UniversalLightEffectsExtension {
         // A single wildcard subscription already covers every entity and universal effect topic.
         await this.mqtt.subscribe?.(`${this.baseTopic}/#`);
 
+        // Zigbee2MQTT skips retained discovery configs whose payload has not changed, so an
+        // install that predates this extension would never receive an outgoing publish to patch.
+        // Subscribe to the retained configs directly and republish each one patched.
+        await this.mqtt.subscribe?.(
+            `${this.discoveryTopic}/${TOPIC_CONSTANTS.HA_LIGHT_COMPONENT}/+/+/${TOPIC_CONSTANTS.HA_CONFIG_SEGMENT}`,
+        );
+
         this.diagnostics.info("Universal Light Effects extension started.");
     }
 
@@ -341,6 +348,10 @@ export class UniversalLightEffectsExtension {
     }
 
     private async handleMQTTMessage(data: Z2MMqttMessageEvent): Promise<void> {
+        if (await this.handleRetainedDiscoveryMessage(data.topic, data.message)) {
+            return;
+        }
+
         if (this.handleAvailabilityMessage(data.topic, data.message)) {
             return;
         }
@@ -357,6 +368,14 @@ export class UniversalLightEffectsExtension {
             }
             const payload = parseJsonObject(data.message);
             if (!payload) {
+                return;
+            }
+            // A universal effect that reaches the standard command topic (Home Assistant still holding
+            // an unpatched discovery config, or a direct MQTT publish) is translated here. Forwarding it
+            // would only reach the converter's own effect values, so a bulb without that effect silently
+            // ignores the request and merely turns on.
+            if (this.isUniversalEffectCommand(payload)) {
+                await this.dispatchUniversalEffect(parsedTopic.entity, payload, parsedTopic.endpointName);
                 return;
             }
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
@@ -379,9 +398,7 @@ export class UniversalLightEffectsExtension {
             return;
         }
 
-        const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
-        const requestedEffect = typeof rawEffect === "string" ? rawEffect.trim() : undefined;
-        if (!requestedEffect || !isUniversalEffect(requestedEffect)) {
+        if (!this.isUniversalEffectCommand(payload)) {
             // Preserve all normal Zigbee2MQTT light commands (on/off, brightness, RGB/XY/HS, CT, transition, etc.).
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
@@ -390,19 +407,64 @@ export class UniversalLightEffectsExtension {
             return;
         }
 
-        const report = await this.executeUniversalEffect(parsedTopic.entity, payload, parsedTopic.endpointName);
+        await this.dispatchUniversalEffect(parsedTopic.entity, payload, parsedTopic.endpointName);
+    }
+
+    private isUniversalEffectCommand(payload: KeyValue): boolean {
+        const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
+        return typeof rawEffect === "string" && isUniversalEffect(rawEffect.trim());
+    }
+
+    /**
+     * Executes a universal effect request from either command topic and reports the normalized
+     * logical effect when every physical command was deduplicated away.
+     */
+    private async dispatchUniversalEffect(
+        entity: Z2MEntity,
+        payload: KeyValue,
+        endpointName?: string,
+    ): Promise<void> {
+        const report = await this.executeUniversalEffect(entity, payload, endpointName);
         if (!report || report.resolvedPlans.length === 0) {
             return;
         }
 
         // Ensure Home Assistant receives the normalized logical effect even when all commands were deduplicated.
-        if (report.deduplicatedCount > 0 && this.state.exists(parsedTopic.entity)) {
-            await this.publishEntityState(
-                parsedTopic.entity,
-                this.state.get(parsedTopic.entity),
-                STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
-            );
+        if (report.deduplicatedCount > 0 && this.state.exists(entity)) {
+            await this.publishEntityState(entity, this.state.get(entity), STATE_CHANGE_REASON_UNIVERSAL_EFFECT);
         }
+    }
+
+    /**
+     * Patches a retained Home Assistant light discovery config delivered by the broker. Returns true
+     * for every light discovery topic, so it is never mistaken for a command.
+     */
+    private async handleRetainedDiscoveryMessage(topic: string, payload: string): Promise<boolean> {
+        if (!extractLightDiscoveryRelativeTopic(topic, this.discoveryTopic)) {
+            return false;
+        }
+
+        // Leave a retained config for an entity Zigbee2MQTT no longer knows alone, so its own
+        // discovery cleanup can remove it instead of the patch keeping a dead entity alive.
+        const config = parseJsonObject(payload);
+        const commandTopic = config?.[TOPIC_CONSTANTS.HA_COMMAND_TOPIC_PROPERTY];
+        if (
+            typeof commandTopic !== "string" ||
+            !parseCommandTopic(commandTopic, this.baseTopic, this.zigbee)
+        ) {
+            return true;
+        }
+
+        const patched = patchLightDiscoveryMessage(topic, payload, this.discoveryTopic, this.baseTopic);
+        if (patched?.patched) {
+            // `skipReceive` keeps the republished config from coming back as a command.
+            await this.mqtt.publish(patched.relativeTopic, patched.payload, {
+                clientOptions: {retain: true, qos: HA_DISCOVERY_QOS},
+                baseTopic: this.discoveryTopic,
+                skipReceive: true,
+            });
+        }
+        return true;
     }
 
     private handleStateChange(data: Z2MStateChangeEvent): void {

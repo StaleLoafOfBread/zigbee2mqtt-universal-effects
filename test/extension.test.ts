@@ -182,6 +182,102 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         await ext.stop();
     });
 
+    it("patches retained light discovery configs when they arrive on the discovery topic", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        expect(runtime.subscribedTopics).toContain("homeassistant/light/+/+/config");
+
+        const discoveryTopic = "homeassistant/light/0x01/light/config";
+        runtime.eventBus.emitMQTTMessage({
+            topic: discoveryTopic,
+            message: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/hue_lamp/set",
+                effect: true,
+                effect_list: ["blink", "breathe"],
+            }),
+        });
+        await Promise.resolve();
+
+        const published = runtime.publishedMqtt.filter((message) => message.topic === discoveryTopic);
+        expect(published).toHaveLength(1);
+        const parsed = JSON.parse(published[0]!.payload) as Record<string, unknown>;
+        expect(parsed.command_topic).toBe("zigbee2mqtt/hue_lamp/universal_effect");
+        expect(parsed.effect_list).toEqual([
+            "blink",
+            "breathe",
+            ...UNIVERSAL_EFFECTS.filter((effect) => effect !== "blink" && effect !== "breathe"),
+        ]);
+        expect(published[0]!.options?.clientOptions).toMatchObject({retain: true, qos: 1});
+
+        await ext.stop();
+    });
+
+    it("does not republish a retained discovery config that is already patched", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        const discoveryTopic = "homeassistant/light/0x01/light/config";
+        runtime.eventBus.emitMQTTMessage({
+            topic: discoveryTopic,
+            message: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/hue_lamp/universal_effect",
+                effect: true,
+                effect_list: [...UNIVERSAL_EFFECTS],
+            }),
+        });
+        await Promise.resolve();
+
+        expect(runtime.publishedMqtt.filter((message) => message.topic === discoveryTopic)).toHaveLength(0);
+
+        await ext.stop();
+    });
+
+    it("leaves the retained config of an unknown entity for Zigbee2MQTT to clean up", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "homeassistant/light/0x99/light/config",
+            message: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/removed_lamp/set",
+                effect: true,
+                effect_list: ["blink"],
+            }),
+        });
+        await Promise.resolve();
+
+        expect(runtime.publishedMqtt).toHaveLength(0);
+
+        await ext.stop();
+    });
+
+    it("ignores retained discovery configs that are not lights", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "homeassistant/sensor/0x01/temperature/config",
+            message: JSON.stringify({command_topic: "zigbee2mqtt/hue_lamp/set", effect: true, effect_list: []}),
+        });
+        await Promise.resolve();
+
+        expect(runtime.publishedMqtt).toHaveLength(0);
+
+        await ext.stop();
+    });
+
     it("translates universal effect requests, normalizes HA state, and preserves normal light commands", async () => {
         const legacyHue = createLegacyHueBulb("0x01", "living_room/lamp");
         const runtime = createMockRuntime([legacyHue], [], {
@@ -267,6 +363,35 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
             .filter((m) => m.topic.endsWith("/set"))
             .map((m) => m.topic);
         expect(setTopics).toEqual(["zigbee2mqtt/Hue A/set"]);
+
+        await ext.stop();
+    });
+
+    it("translates a universal effect that arrives on the standard set topic", async () => {
+        // A Home Assistant entity still holding an unpatched discovery config, or a direct MQTT
+        // publish, sends the effect to /set, where the converter only knows its own effect values.
+        const ikea = createIkeaRgbBulb("0x02", "IKEA B", []);
+        const runtime = createMockRuntime([ikea], [], {
+            palette_selection: {strategy: "first"},
+        });
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/IKEA B/set",
+            message: JSON.stringify({state: "ON", effect: "cosmos"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        // The fixture records the incoming publish too; the last entry is the translated command,
+        // and its own dispatch is consumed internally instead of being translated a second time.
+        const dispatched = runtime.emittedMqttMessages.filter((m) => m.topic === "zigbee2mqtt/IKEA B/set");
+        expect(dispatched).toHaveLength(2);
+        expect(JSON.parse(dispatched.at(-1)!.message)).toEqual({
+            state: "ON",
+            color: {r: 55, g: 20, b: 145},
+            brightness: 178,
+        });
 
         await ext.stop();
     });
