@@ -25,6 +25,19 @@ Every bulb is resolved on its own, so a mixed group can render one request diffe
 - **Palette overrides.** A request can replace an animated palette with 2–16 colours via `effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the schedule with `effect_speed` (0–1, default 0.5) and choose `random` or `sequence` order with `effect_mode`.
 - **Colour temperature is a white fallback.** The `tunable_white` tier renders the effect as the listed Kelvin value, clamped to the bulb's own range; the swatch shows that white point.
 
+## A worked example
+
+`fireplace` requested on four bulbs, with the default configuration and nothing else in the request. Each command is the payload the resolver actually produces for that bulb, with the palette pinned to its first colour so the example is reproducible:
+
+| Bulb | Tier | Published command |
+| --- | --- | --- |
+| RGB colour bulb | `static_rgb` | `{"state":"ON","color":{"r":255,"g":72,"b":12},"brightness":165}` |
+| Tunable-white bulb | `tunable_white` | `{"state":"ON","color_temp":500,"brightness":140}` |
+| Dimmable bulb | `brightness_only` | `{"state":"ON","brightness":140}` |
+| On/off switch | `on_off` | `{"state":"ON"}` |
+
+The RGB bulb receives the effect's first palette colour, `#ff480c`, at 65% brightness. The tunable-white bulb cannot show a colour, so it receives the effect's fallback white point, 2000 K (500 mireds), clamped to the example bulb's 153–500 mireds range and therefore sent as 500 mireds, at the fallback brightness of 55%. The dimmer receives only that brightness, and the switch only turns on. A bulb that advertises `fireplace` itself stops a tier earlier: it runs its own hardware effect and, where the effect accepts one, wears the palette colour as its tint.
+
 ## Effects at a glance
 
 | Effect | Motion | Default colours | Brightness |

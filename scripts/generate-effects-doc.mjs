@@ -52,6 +52,8 @@ const BUNDLE_EXPORTS = [
     "EFFECT_MODES",
     "EFFECT_CYCLE_TIMING",
     "ZIGBEE_LIMITS",
+    "DEFAULT_CONFIG",
+    "resolveEffectForDevice",
     "isAnimatedEffect",
     "percentToBrightness",
     "kelvinToMireds",
@@ -88,6 +90,8 @@ const {
     EFFECT_MODES,
     EFFECT_CYCLE_TIMING,
     ZIGBEE_LIMITS,
+    DEFAULT_CONFIG,
+    resolveEffectForDevice,
     isAnimatedEffect,
     percentToBrightness,
     kelvinToMireds,
@@ -313,6 +317,120 @@ function buildEffectSection(definition) {
     ].join("\n");
 }
 
+/** One effect, walked through the bulb capabilities the resolution tiers are meant for. */
+const WORKED_EXAMPLE_EFFECT = "fireplace";
+
+const WORKED_EXAMPLE_BULBS = [
+    {
+        label: "RGB colour bulb",
+        capabilities: {
+            supportsColor: true,
+            supportsColorXY: true,
+            supportsBrightness: true,
+            supportedColorModes: ["xy", "brightness"],
+        },
+    },
+    {
+        label: "Tunable-white bulb",
+        capabilities: {
+            supportsColorTemp: true,
+            supportsBrightness: true,
+            supportedColorModes: ["color_temp", "brightness"],
+        },
+    },
+    {
+        label: "Dimmable bulb",
+        capabilities: {supportsBrightness: true, supportedColorModes: ["brightness"]},
+    },
+    {
+        label: "On/off switch",
+        capabilities: {supportedColorModes: ["onoff"]},
+    },
+];
+
+/** A minimal light with every optional capability off; each example bulb turns on what it has. */
+function exampleCapabilities(capabilities) {
+    return {
+        deviceId: "worked-example",
+        friendlyName: "Worked example bulb",
+        isLight: true,
+        supportsOnOff: true,
+        supportsBrightness: false,
+        supportsColorXY: false,
+        supportsColorHS: false,
+        supportsColor: false,
+        supportsColorTemp: false,
+        colorTempRange: {
+            minMireds: ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS,
+            maxMireds: ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS,
+        },
+        supportedColorModes: [],
+        advertisedEffects: [],
+        supportedNativeEffects: [],
+        unsupportedNativeEffects: [],
+        colorModifiableEffects: [],
+        appliedOverrides: [],
+        endpoints: [],
+        groupIds: [],
+        ...capabilities,
+    };
+}
+
+/**
+ * Runs the real resolver on each bulb type, so the example shows the payloads the extension
+ * publishes instead of payloads written out by hand.
+ */
+function buildWorkedExample() {
+    const definition = EFFECT_DEFINITIONS[WORKED_EXAMPLE_EFFECT];
+    const request = {effect: WORKED_EXAMPLE_EFFECT, passthroughProperties: {}};
+
+    const rows = WORKED_EXAMPLE_BULBS.map(({label, capabilities}) => {
+        const outcome = resolveEffectForDevice(request, exampleCapabilities(capabilities), {
+            config: DEFAULT_CONFIG,
+            // The default strategy is `random`; pinning it to the first entry keeps the doc stable.
+            randomFn: () => 0,
+        });
+        if (!outcome.ok) {
+            throw new Error(`The worked example failed to resolve for ${label}: ${outcome.reason}`);
+        }
+        return (
+            `| ${label} | ${code(outcome.plan.renderingStrategy)} | ` +
+            `${code(JSON.stringify(outcome.plan.payload))} |`
+        );
+    });
+
+    return [
+        "## A worked example",
+        "",
+        `${code(WORKED_EXAMPLE_EFFECT)} requested on four bulbs, with the default configuration and ` +
+            "nothing else in the request. Each command is the payload the resolver actually produces " +
+            "for that bulb, with the palette pinned to its first colour so the example is reproducible:",
+        "",
+        "| Bulb | Tier | Published command |",
+        "| --- | --- | --- |",
+        ...rows,
+        "",
+        `The RGB bulb receives the effect's first palette colour, ${code(toHex(definition.palette[0]))}, ` +
+            `at ${definition.defaultBrightnessPct}% brightness. The tunable-white bulb cannot show a ` +
+            "colour, so it receives the effect's fallback white point, " +
+            `${definition.fallbackColorTempKelvin} K ` +
+            `(${kelvinToMireds(definition.fallbackColorTempKelvin)} mireds), clamped to the example ` +
+            `bulb's ${ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS}\u2013${ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS} mireds ` +
+            `range and therefore sent as ` +
+            `${clamp(
+                kelvinToMireds(definition.fallbackColorTempKelvin),
+                ZIGBEE_LIMITS.DEFAULT_MIN_MIREDS,
+                ZIGBEE_LIMITS.DEFAULT_MAX_MIREDS,
+            )} mireds, ` +
+            `at the fallback brightness of ${definition.fallbackColorTempBrightnessPct}%. The dimmer ` +
+            "receives only that brightness, " +
+            "and the switch only turns on. A bulb that advertises " +
+            `${code(WORKED_EXAMPLE_EFFECT)} itself stops a tier earlier: it runs its own hardware ` +
+            "effect and, where the effect accepts one, wears the palette colour as its tint.",
+        "",
+    ].join("\n");
+}
+
 function buildMarkdown(definitions) {
     return [
         "# Universal effect mapping",
@@ -336,6 +454,7 @@ function buildMarkdown(definitions) {
         "",
         buildNotes(),
         "",
+        buildWorkedExample(),
         "## Effects at a glance",
         "",
         buildGlanceTable(definitions),
