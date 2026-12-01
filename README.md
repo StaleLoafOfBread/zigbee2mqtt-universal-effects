@@ -49,11 +49,11 @@ This produces:
 2. Copy `dist/universal-light-effects.mjs` into `<zigbee2mqtt_data>/external_extensions/universal-light-effects.mjs`.
 3. Restart Zigbee2MQTT.
 
-Zigbee2MQTT only republishes a discovery config when its payload changes, so a config that was
-published before the extension was installed would never be patched. On start the extension
-subscribes to the retained `homeassistant/light/+/+/config` topics and republishes each light config
-with the patched payload, so an existing install activates on the first restart and no retained
-topics need clearing.
+Zigbee2MQTT only republishes a discovery config when its payload changes, so a config published
+before the extension was installed would never be patched. On start the extension subscribes to the
+retained `homeassistant/light/+/+/config` topics and republishes the ones that still need patching,
+and it patches new configs as Zigbee2MQTT publishes them. An existing install therefore activates on
+the first restart, and no retained topics need clearing.
 
 ### Which topic Home Assistant uses
 
@@ -76,11 +76,8 @@ config that Home Assistant consumed:
 mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
 ```
 
-The line for your light ends in `/universal_effect` when it is patched, and in `/set` when Home
-Assistant is still holding a config published before the extension was installed. On every start the
-extension checks the retained light configs and republishes only the ones that still need patching,
-and it patches outgoing ones as Zigbee2MQTT builds them, so restarting Zigbee2MQTT is enough to move
-an existing entity across. Until then, effects keep working through the `/set` fallback above.
+A line ending in `/universal_effect` is patched; a line ending in `/set` is not, though effect
+requests still work through the `/set` fallback above.
 
 ### Optional Configuration
 
