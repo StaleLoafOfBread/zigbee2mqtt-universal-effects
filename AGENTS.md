@@ -16,10 +16,12 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
   `src/constants/index.ts`. No magic numbers or string literals in logic. Closed sets of
   values are `as const` arrays with the union derived from them (`RENDERING_STRATEGIES`,
   `COMMAND_STATUSES`); do not add a parallel map that duplicates the same list.
-- **Capability cache is event-driven.** `getCapabilities` / `invalidateCapabilityCache` live in
-  `src/execution/executor.ts` and are invalidated from the entity lifecycle hooks in
-  `src/extension/extension.ts` (rename, exposes change, leave, removal, group membership).
-  Invalidate per device where possible; clear everything only for group-level changes.
+- **Capability cache is event-driven, with a bounded safety net.** `getCapabilities` /
+  `invalidateCapabilityCache` live in `src/execution/executor.ts` and are invalidated from the
+  entity lifecycle hooks in `src/extension/extension.ts` (rename, exposes change, leave, removal,
+  group membership). Invalidate per device where possible; clear everything only for group-level
+  changes. Because some Zigbee2MQTT builds never emit those hooks, entries also expire after
+  `CAPABILITY_CACHE_TTL_MS`, compared against the request timestamp on read.
 
 ## Gate
 

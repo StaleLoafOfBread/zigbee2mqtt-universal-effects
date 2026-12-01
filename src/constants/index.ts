@@ -133,6 +133,13 @@ export const STATE_TOLERANCES = {
     ECHO_CONFIRMATION_GRACE_MS: 5000,
 } as const;
 
+/**
+ * Upper bound on how long discovered capabilities may be reused without any lifecycle event.
+ * Zigbee2MQTT builds that never emit rename, exposes-change, or group-membership events rely on
+ * this to pick up capability changes. It is compared against timestamps on read, never scheduled.
+ */
+export const CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export const LEGACY_HUE_OVERRIDE = {
     MANUFACTURERS: ["Philips", "Signify Netherlands B.V."] as readonly string[],
     MODEL_ID: "9290012573A",

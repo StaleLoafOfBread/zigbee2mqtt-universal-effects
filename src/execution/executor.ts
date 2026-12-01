@@ -1,5 +1,6 @@
 import {randomUUID} from "node:crypto";
 import {discoverDeviceCapabilities} from "../capabilities/discovery.js";
+import {CAPABILITY_CACHE_TTL_MS} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
 import {getEffectDefinition} from "../effects/definitions.js";
 import {toStandardSetTopic} from "../extension/topic.js";
@@ -63,6 +64,11 @@ export class Z2MCommandTransport implements CommandTransport {
     }
 }
 
+interface CachedCapabilities {
+    readonly capabilities: DeviceCapabilities;
+    readonly discoveredAt: number;
+}
+
 export interface EffectExecutorDependencies {
     readonly zigbee: Z2MZigbee;
     readonly state: Z2MState;
@@ -74,18 +80,22 @@ export interface EffectExecutorDependencies {
 }
 
 export class EffectExecutor {
-    private readonly capabilityCache = new Map<string, DeviceCapabilities>();
+    private readonly capabilityCache = new Map<string, CachedCapabilities>();
 
     constructor(private readonly deps: EffectExecutorDependencies) {}
 
     /**
      * Returns cached capabilities for a device, discovering them at most once per device until
      * exposes, identity, or group membership change. Config is immutable for the executor's lifetime.
+     *
+     * Lifecycle events drive invalidation, but not every Zigbee2MQTT build emits them, so an entry
+     * is also rediscovered once it is older than `CAPABILITY_CACHE_TTL_MS`. The age is compared on
+     * read to keep `src/` free of timers.
      */
-    private getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[]): DeviceCapabilities {
+    private getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
         const cached = this.capabilityCache.get(device.ieeeAddr);
-        if (cached) {
-            return cached;
+        if (cached && now - cached.discoveredAt < CAPABILITY_CACHE_TTL_MS) {
+            return cached.capabilities;
         }
 
         const capabilities = discoverDeviceCapabilities(
@@ -94,7 +104,7 @@ export class EffectExecutor {
             groups,
             this.deps.customOverrideRules,
         );
-        this.capabilityCache.set(device.ieeeAddr, capabilities);
+        this.capabilityCache.set(device.ieeeAddr, {capabilities, discoveredAt: now});
         return capabilities;
     }
 
@@ -231,7 +241,7 @@ export class EffectExecutor {
 
         const resolvedPlans: ResolvedEffectPlan[] = [];
         for (const device of availableDevices) {
-            const capabilities = this.getCapabilities(device, availableGroups);
+            const capabilities = this.getCapabilities(device, availableGroups, now);
             const outcome = resolveEffectForDevice(request, capabilities, {
                 config: this.deps.config,
                 preselectedPaletteColor: groupPalette.color,

@@ -1,4 +1,5 @@
-import {describe, expect, it} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
+import {CAPABILITY_CACHE_TTL_MS} from "../src/constants/index.js";
 import UniversalLightEffectsExtension from "../src/index.js";
 import type {Z2MDevice, Z2MExpose, Z2MGroup} from "../src/types/z2m.js";
 import {
@@ -52,6 +53,10 @@ function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
 }
 
 describe("Capability Discovery Cache", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("reuses discovered capabilities across repeated effect requests for the same device", async () => {
         const hue = createNewHueBulb("0x01", "Hue A");
         const tracker = trackExposes(hue, hue.exposes());
@@ -290,6 +295,85 @@ describe("Capability Discovery Cache", () => {
 
         await ext.executeUniversalEffect(hue, {effect: "cosmos"});
         expect(tracker.calls).toBe(2);
+
+        await ext.stop();
+    });
+
+    it("rediscovers capabilities once the TTL expires when no lifecycle event is emitted", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const advertised = hue.exposes();
+        const tracker = trackExposes(hue, advertised);
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+
+        await ext.start();
+
+        const before = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(1);
+        expect(before?.resolvedPlans[0]?.renderingStrategy).toBe("native");
+
+        // The converter stops advertising native effects, but this Z2M build never emits exposesChanged.
+        tracker.replace(advertised.filter((expose) => expose.name !== "effect"));
+        vi.setSystemTime(Date.now() + CAPABILITY_CACHE_TTL_MS);
+
+        const after = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(2);
+        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("static_rgb");
+        expect(after?.resolvedPlans[0]?.capabilities.advertisedEffects).toEqual([]);
+
+        await ext.stop();
+    });
+
+    it("keeps reusing capabilities until the TTL has elapsed", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const tracker = trackExposes(hue, hue.exposes());
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+
+        await ext.start();
+        await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(1);
+
+        vi.setSystemTime(Date.now() + CAPABILITY_CACHE_TTL_MS - 1);
+        await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(1);
+
+        await ext.stop();
+    });
+
+    it("applies a name-keyed override after an undetected rename once the TTL expires", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+        const hue = createNewHueBulb("0x01", "Old Name");
+        const tracker = trackExposes(hue, hue.exposes());
+        const runtime = createMockRuntime([hue], [], {
+            device_overrides: {
+                "New Name": {unsupported_effects: ["cosmos"]},
+            },
+        });
+        const ext = createExtension(runtime);
+
+        await ext.start();
+
+        const before = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(1);
+        expect(before?.resolvedPlans[0]?.renderingStrategy).toBe("native");
+
+        // Renamed without any entityRenamed event: only the TTL can pick this up.
+        (hue as unknown as {name: string}).name = "New Name";
+        vi.setSystemTime(Date.now() + CAPABILITY_CACHE_TTL_MS);
+
+        const after = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
+        expect(tracker.calls).toBe(2);
+        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("native_substitution");
+        expect(after?.resolvedPlans[0]?.capabilities.appliedOverrides).toContain("user:New Name");
 
         await ext.stop();
     });
