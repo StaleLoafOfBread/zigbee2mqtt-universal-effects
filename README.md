@@ -77,10 +77,10 @@ mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
 ```
 
 The line for your light ends in `/universal_effect` when it is patched, and in `/set` when Home
-Assistant is still holding a config published before the extension was installed. The extension
-republishes retained light configs on every start and patches outgoing ones as Zigbee2MQTT builds
-them, so restarting Zigbee2MQTT is enough to move an existing entity across. Until then, effects keep
-working through the `/set` fallback above.
+Assistant is still holding a config published before the extension was installed. On every start the
+extension checks the retained light configs and republishes only the ones that still need patching,
+and it patches outgoing ones as Zigbee2MQTT builds them, so restarting Zigbee2MQTT is enough to move
+an existing entity across. Until then, effects keep working through the `/set` fallback above.
 
 ### Optional Configuration
 
