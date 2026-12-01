@@ -16,6 +16,12 @@ A TypeScript Zigbee2MQTT external extension providing a consistent, device-indep
 
 See [docs/z2m-api-investigation.md](./docs/z2m-api-investigation.md) for the full Zigbee2MQTT 2.x external extension API analysis, hook usage, and documented limitations.
 
+## Effect Mapping
+
+See [docs/effect-mapping.md](./docs/effect-mapping.md) for every effect's default palette rendered as
+swatches, its fallback colour temperature, and the tiers it maps through on bulbs with weaker
+capabilities. It is generated from the built bundle by `npm run docs:effects`; do not edit it by hand.
+
 ## Build & Installation
 
 ### Install from a release

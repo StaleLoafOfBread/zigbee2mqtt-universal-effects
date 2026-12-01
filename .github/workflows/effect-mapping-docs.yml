@@ -1,0 +1,72 @@
+name: Effect mapping docs
+
+on:
+  push:
+    branches: [main]
+    # The docs commit only touches docs/**, which is deliberately absent here: it must not re-run
+    # this workflow.
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/effect-mapping-docs.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/effect-mapping-docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs regenerating at once would race to push the same file.
+concurrency:
+  group: effect-mapping-docs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate docs/effect-mapping.md
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # Start from the newest main so a queued run cannot publish a doc built from an older tree.
+      - name: Sync to the newest main
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
+      - run: npm ci
+
+      # Builds the bundle the generator reads, so the doc always describes the shipped code.
+      - run: npm run docs:effects
+
+      - name: Commit the regenerated doc
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git add docs/effect-mapping.md docs/effect-palettes
+          if git diff --cached --quiet; then
+            echo "Effect mapping docs are already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: regenerate effect mapping"
+          # HEAD:main works whether or not checkout left a local branch behind.
+          if ! git push origin HEAD:main; then
+            echo "::error::main moved while the docs were generated; re-run this workflow against the new head."
+            exit 1
+          fi
