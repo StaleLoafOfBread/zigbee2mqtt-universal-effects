@@ -178,6 +178,7 @@
     {
       "label": "IKEA TRADFRI GU10 CWS",
       "devices": "Laundry Room Ceiling 01\u201303, 380 lm colour and white spectrum",
+      "note": "Zigbee2MQTT exposes no effect enum for these bulbs, so every effect arrives as a static colour, and an animated palette cycles that colour in software.",
       "capabilities": {
         "deviceId": "0x84fd27fffe9d1f2c",
         "friendlyName": "Laundry Room Ceiling 01",
@@ -195,6 +196,32 @@
         "supportedColorModes": ["xy", "color_temp"],
         "advertisedEffects": [],
         "supportedNativeEffects": [],
+        "unsupportedNativeEffects": [],
+        "colorModifiableEffects": [],
+        "appliedOverrides": [],
+        "endpoints": ["1"],
+        "groupIds": []
+      }
+    },
+    {
+      "label": "Third Reality nightlight",
+      "devices": "Addition Stairs, Nightlight 02 (Laundry Room Stairs), Nightlight 03 (Basement)",
+      "note": "Colour only and no white channel, so a `color_temp` request still resolves to a static colour. Zigbee2MQTT does expose a ZCL `effect` enum here (its `select.effect` entity exists), so the four effects it shares with the universal set run on the bulb itself; the rest are static colours, and the animated palettes cycle the colour instead.",
+      "capabilities": {
+        "deviceId": "0xf44250c3a9480000",
+        "friendlyName": "Nightlight 03 (Basement)",
+        "manufacturer": "Third Reality",
+        "modelId": "3RSNL02043Z",
+        "isLight": true,
+        "supportsOnOff": true,
+        "supportsBrightness": true,
+        "supportsColorXY": true,
+        "supportsColorHS": false,
+        "supportsColor": true,
+        "supportsColorTemp": false,
+        "supportedColorModes": ["xy"],
+        "advertisedEffects": ["blink", "breathe", "colorloop", "okay"],
+        "supportedNativeEffects": ["blink", "breathe", "colorloop", "okay"],
         "unsupportedNativeEffects": [],
         "colorModifiableEffects": [],
         "appliedOverrides": [],

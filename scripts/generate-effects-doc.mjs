@@ -396,6 +396,7 @@ function renderTierCell(plan, requestedEffect) {
 }
 
 function buildDeviceSection({source, profiles}) {
+    const notesSpacer = profiles.some((profile) => profile.note) ? [""] : [];
     const profileRows = profiles.map((profile) => {
         const capabilities = profile.capabilities;
         const range = capabilities.colorTempRange;
@@ -444,6 +445,8 @@ function buildDeviceSection({source, profiles}) {
         "| --- | --- | --- | --- | --- | --- |",
         ...profileRows,
         "",
+        ...profiles.filter((profile) => profile.note).map((profile) => `- **${profile.label}:** ${profile.note}`),
+        ...notesSpacer,
         `| Effect | ${profiles.map((profile) => profile.label).join(" | ")} |`,
         `| --- |${profiles.map(() => " --- |").join("")}`,
         ...matrixRows,

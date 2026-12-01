@@ -86,28 +86,32 @@ _Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqt
 | Hue colour | LCA009 desk, bed and reading lights, LCT016 living room ceilings | yes | 2000–6535 K | 16 | 12 |
 | Adjustable white | generic colour-temperature bulb with dimming and no colour channel | no | 2000–6535 K | 0 | 0 |
 | IKEA TRADFRI GU10 CWS | Laundry Room Ceiling 01–03, 380 lm colour and white spectrum | yes | 2000–6535 K | 0 | 0 |
+| Third Reality nightlight | Addition Stairs, Nightlight 02 (Laundry Room Stairs), Nightlight 03 (Basement) | yes | — | 4 | 0 |
 
-| Effect | ChromaSync Hue | Hue colour | Adjustable white | IKEA TRADFRI GU10 CWS |
-| --- | --- | --- | --- | --- |
-| `cosmos` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `underwater` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `sunbeam` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `enchant` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `sunset` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `sunrise` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `candle` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `fireplace` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `sparkle` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `opal` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `glisten` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `colorloop` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `blink` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `breathe` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `okay` | `native` | `native` | `tunable_white` | `static_rgb` |
-| `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` |
-| `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `static_rgb` |
-| `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` |
-| `prism` | `native` | `native` | `tunable_white` | `static_rgb` |
+- **IKEA TRADFRI GU10 CWS:** Zigbee2MQTT exposes no effect enum for these bulbs, so every effect arrives as a static colour, and an animated palette cycles that colour in software.
+- **Third Reality nightlight:** Colour only and no white channel, so a `color_temp` request still resolves to a static colour. Zigbee2MQTT does expose a ZCL `effect` enum here (its `select.effect` entity exists), so the four effects it shares with the universal set run on the bulb itself; the rest are static colours, and the animated palettes cycle the colour instead.
+
+| Effect | ChromaSync Hue | Hue colour | Adjustable white | IKEA TRADFRI GU10 CWS | Third Reality nightlight |
+| --- | --- | --- | --- | --- | --- |
+| `cosmos` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `underwater` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `sunbeam` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `enchant` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `sunset` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `sunrise` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `candle` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `fireplace` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `sparkle` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `opal` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `glisten` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `colorloop` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
+| `blink` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
+| `breathe` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
+| `okay` | `native` | `native` | `tunable_white` | `static_rgb` | `native` |
+| `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
+| `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `static_rgb` | `static_rgb` |
+| `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
+| `prism` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
 
 A cell names the tier the bulb stops at. An effect in parentheses is the native effect the bulb runs instead of the requested one, with the palette colour applied as its tint.
 
