@@ -1,0 +1,35 @@
+# Agent Instructions
+
+Zigbee2MQTT external extension written in TypeScript. Published as a single bundled `.mjs`
+for `data/external_extensions/`, so `src/` must stay dependency-free and bundle cleanly.
+
+## Conventions
+
+- **Shared guards.** Validate unknown input with `isRecord` and `isFiniteNumber` from
+  `src/utils/guards.ts`. Do not add local copies — there used to be five. These helpers are
+  internal: they are not re-exported from `src/index.ts`.
+- **No timers in `src/`.** No `setInterval`, `setTimeout`, or `requestAnimationFrame`, and no
+  software animation (flicker, colour cycling, brightness oscillation) — that is an explicit
+  non-goal. Time windows are evaluated by comparing timestamps, e.g. the echo-confirmation
+  grace period in `src/state/normalization.ts`, never by scheduling a callback.
+- **Constants in one place.** Every domain value, limit, topic marker and tolerance lives in
+  `src/constants/index.ts`. No magic numbers or string literals in logic. Closed sets of
+  values are `as const` arrays with the union derived from them (`RENDERING_STRATEGIES`,
+  `COMMAND_STATUSES`); do not add a parallel map that duplicates the same list.
+- **Capability cache is event-driven.** `getCapabilities` / `invalidateCapabilityCache` live in
+  `src/execution/executor.ts` and are invalidated from the entity lifecycle hooks in
+  `src/extension/extension.ts` (rename, exposes change, leave, removal, group membership).
+  Invalidate per device where possible; clear everything only for group-level changes.
+
+## Gate
+
+Run all three before committing; each must exit 0:
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+`npm run build` emits `dist/universal-light-effects.mjs` (the installable bundle) plus the
+`tsc` output. `dist/` is gitignored — never commit build output.
