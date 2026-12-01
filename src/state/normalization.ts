@@ -1,4 +1,4 @@
-import {LIGHT_PROPERTY, LIGHT_STATES, STATE_TOLERANCES} from "../constants/index.js";
+import {LIGHT_PROPERTY, LIGHT_STATES, STATE_TOLERANCES, STOP_EFFECT_VALUE_SET} from "../constants/index.js";
 import {isUniversalEffect} from "../effects/definitions.js";
 import {
     colorsApproximatelyMatch,
@@ -11,8 +11,6 @@ import type {LogicalEffectState, ReconciliationResult} from "../types/state.js";
 import type {KeyValue, Z2MEntity} from "../types/z2m.js";
 import {isFiniteNumber} from "../utils/guards.js";
 import type {LogicalStateStore} from "./logical-state.js";
-
-const STOP_EFFECT_VALUES = new Set<string>(["stop_effect", "finish_effect", "none", "off", ""]);
 
 function doesReportMatchExpectedPhysicalState(
     current: LogicalEffectState,
@@ -91,7 +89,7 @@ export function reconcileStateReport(
     const reportedEffect = report[LIGHT_PROPERTY.EFFECT];
 
     if (!current || !current.requested_effect) {
-        if (typeof reportedEffect === "string" && !STOP_EFFECT_VALUES.has(reportedEffect.toLowerCase())) {
+        if (typeof reportedEffect === "string" && !STOP_EFFECT_VALUE_SET.has(reportedEffect.toLowerCase())) {
             const mapped = isUniversalEffect(reportedEffect) ? reportedEffect : null;
             const updated = stateStore.setExternalEffect(deviceId, mapped, reportedEffect, now);
             return {action: "updated", reason: "external_effect_reported", state: updated};
@@ -111,7 +109,7 @@ export function reconcileStateReport(
 
     // Case 1: Device reports an explicit physical effect value.
     if (typeof reportedEffect === "string" && reportedEffect.length > 0) {
-        if (STOP_EFFECT_VALUES.has(reportedEffect.toLowerCase())) {
+        if (STOP_EFFECT_VALUE_SET.has(reportedEffect.toLowerCase())) {
             const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
             return {action: "cleared", reason: "effect_stopped", state: cleared};
         }
@@ -180,7 +178,7 @@ export function reconcileManualCommand(
     const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
     if (typeof rawEffect === "string" && rawEffect.trim().length > 0) {
         const effectName = rawEffect.trim();
-        if (STOP_EFFECT_VALUES.has(effectName.toLowerCase())) {
+        if (STOP_EFFECT_VALUE_SET.has(effectName.toLowerCase())) {
             const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
             return {action: "cleared", reason: "manual_stop_effect", state: cleared};
         }

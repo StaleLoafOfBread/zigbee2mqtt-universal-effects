@@ -176,6 +176,15 @@ export const NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET: ReadonlySet<string> = new S
     NON_COLOR_MODIFIABLE_NATIVE_EFFECTS,
 );
 
+/**
+ * Effect values Home Assistant and Zigbee2MQTT report when no effect is running, or when an effect
+ * was explicitly stopped. State reconciliation treats every one of them as "no physical effect".
+ */
+export const STOP_EFFECT_VALUES = ["stop_effect", "finish_effect", "none", "off", ""] as const;
+
+/** Derived lookup so every reconciliation path shares the same membership check. */
+export const STOP_EFFECT_VALUE_SET: ReadonlySet<string> = new Set(STOP_EFFECT_VALUES);
+
 export const EXPOSE_TYPES = {
     LIGHT: "light",
     ENUM: "enum",
