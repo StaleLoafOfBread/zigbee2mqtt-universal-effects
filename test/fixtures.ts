@@ -1,5 +1,6 @@
 import {EventEmitter} from "node:events";
 import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
+import UniversalLightEffectsExtension from "../src/index.js";
 import type {PartialUniversalEffectsConfig} from "../src/types/config.js";
 import type {CommandTransport, PhysicalCommandPayload} from "../src/types/execution.js";
 import type {
@@ -333,6 +334,21 @@ export interface MockRuntime {
     publishEntityState(entity: Z2MEntity, payload: KeyValue, reason?: string): Promise<void>;
     simulateEntityStatePublish(entity: Z2MEntity, payload: KeyValue, reason?: string): Promise<KeyValue>;
     attachExtensionAdjuster(adjuster: (entity: Z2MEntity, message: KeyValue) => void): void;
+}
+
+export function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
+    return new UniversalLightEffectsExtension(
+        runtime.zigbee,
+        runtime.mqtt,
+        runtime.state,
+        runtime.publishEntityState,
+        runtime.eventBus,
+        undefined,
+        undefined,
+        undefined,
+        runtime.settings,
+        runtime.logger,
+    );
 }
 
 export function createMockRuntime(

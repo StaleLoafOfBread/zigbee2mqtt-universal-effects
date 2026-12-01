@@ -2,8 +2,8 @@ import {readdirSync, readFileSync, statSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
 import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
-import UniversalLightEffectsExtension from "../src/index.js";
 import {
+    createExtension,
     createIkeaRgbBulb,
     createLegacyHueBulb,
     createMockGroup,
@@ -11,21 +11,6 @@ import {
     createNewHueBulb,
     type MockRuntime,
 } from "./fixtures.js";
-
-function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
-    return new UniversalLightEffectsExtension(
-        runtime.zigbee,
-        runtime.mqtt,
-        runtime.state,
-        runtime.publishEntityState,
-        runtime.eventBus,
-        undefined,
-        undefined,
-        undefined,
-        runtime.settings,
-        runtime.logger,
-    );
-}
 
 function errorLogs(runtime: MockRuntime): string[] {
     return runtime.logs.filter((entry) => entry.level === "error").map((entry) => entry.message);

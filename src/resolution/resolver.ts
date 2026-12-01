@@ -31,7 +31,7 @@ export interface ResolveEffectOptions {
 export interface ResolveEffectFailure {
     readonly ok: false;
     readonly reason: string;
-    readonly explanation?: ResolutionExplanation;
+    readonly explanation: ResolutionExplanation;
 }
 
 export interface ResolveEffectSuccess {
@@ -485,17 +485,13 @@ export function resolveEffectForDevice(
 ): ResolveEffectOutcome {
     const effectDef = getEffectDefinition(request.effect);
     if (!effectDef) {
-        return {
-            ok: false,
-            reason: `Unsupported universal effect '${request.effect}'.`,
-        };
+        const reason = `Unsupported universal effect '${request.effect}'.`;
+        return {ok: false, reason, explanation: {steps: [], reason}};
     }
 
     if (!capabilities.isLight) {
-        return {
-            ok: false,
-            reason: `Device '${capabilities.friendlyName}' does not expose light capabilities.`,
-        };
+        const reason = `Device '${capabilities.friendlyName}' does not expose light capabilities.`;
+        return {ok: false, reason, explanation: {steps: [], reason}};
     }
 
     // Tiers are attempted in priority order; the first that yields a plan wins, so collecting
@@ -510,9 +506,6 @@ export function resolveEffectForDevice(
         steps.push({strategy: tier.strategy, outcome: "rejected", reason: tier.describeRejection(capabilities)});
     }
 
-    return {
-        ok: false,
-        reason: `Device '${capabilities.friendlyName}' has no viable rendering capability for '${request.effect}'.`,
-        explanation: {selectedStrategy: "on_off", steps},
-    };
+    const reason = `Device '${capabilities.friendlyName}' has no viable rendering capability for '${request.effect}'.`;
+    return {ok: false, reason, explanation: {steps, reason}};
 }

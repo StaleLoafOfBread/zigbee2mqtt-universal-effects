@@ -98,7 +98,7 @@ function formatEffectsList(effects: readonly string[]): string {
 
 /**
  * Renders a discovery answer: everything capability discovery found, then (when an effect was
- * asked about) each rendering tier in the order it was attempted, with Why a stronger tier lost.
+ * asked about) each rendering tier in the order it was attempted, with why a stronger tier lost.
  */
 export function formatDiscoveryExplanation(explanation: DiscoveryExplanation): string {
     const caps = explanation.capabilities;
@@ -108,6 +108,7 @@ export function formatDiscoveryExplanation(explanation: DiscoveryExplanation): s
         `    Model: ${caps.manufacturer ?? "unknown"} ${caps.definitionModel ?? caps.modelId ?? "unknown"}`,
         `    Firmware: ${caps.firmwareVersion ?? "unknown"}`,
         `    Light: ${caps.isLight ? "yes" : "no"}`,
+        `    Availability: ${explanation.available ? "online" : "offline (requests are skipped)"}`,
         `    Color modes: [${caps.supportedColorModes.join(", ")}]`,
         `    On/off: ${caps.supportsOnOff ? "yes" : "no"}, brightness: ${caps.supportsBrightness ? "yes" : "no"}, ` +
             `color: ${caps.supportsColor ? "yes" : "no"}, color temperature: ${caps.supportsColorTemp ? "yes" : "no"}`,
@@ -140,6 +141,10 @@ export function formatDiscoveryExplanation(explanation: DiscoveryExplanation): s
                 ? `        selected   ${label}`
                 : `        rejected   ${label}: ${step.reason ?? "not viable for this device"}`,
         );
+    }
+    if (resolution.selectedStrategy === undefined) {
+        // Resolution stopped before any tier could apply, e.g. an unknown effect name.
+        lines.push(`        no strategy applied: ${resolution.reason ?? "none"}`);
     }
 
     return lines.join("\n");
@@ -180,8 +185,24 @@ export class DiagnosticLogger {
         }
     }
 
+    /**
+     * Mirrors `logExecutionReport`: a compact line at info, the full tier-by-tier report only at
+     * debug, so one group query cannot flood the default log level with a block per member.
+     */
     public logDiscoveryExplanation(explanation: DiscoveryExplanation): void {
-        this.info(formatDiscoveryExplanation(explanation));
+        if (this.shouldLog("debug")) {
+            this.debug(formatDiscoveryExplanation(explanation));
+            return;
+        }
+
+        const caps = explanation.capabilities;
+        const strategy = explanation.resolution?.selectedStrategy;
+        this.info(
+            `Discovered '${caps.friendlyName}': modes=[${caps.supportedColorModes.join(", ")}], ` +
+                `native=[${caps.supportedNativeEffects.join(", ")}], ` +
+                `strategy=${strategy ? STRATEGY_DISPLAY_LABELS[strategy] : "none"}` +
+                (explanation.available ? "" : ", offline"),
+        );
     }
 
     public logExecutionReport(report: ExecutionReport): void {

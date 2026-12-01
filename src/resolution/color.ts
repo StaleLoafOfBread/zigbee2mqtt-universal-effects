@@ -1,5 +1,6 @@
 import {
     COLOR_COMPONENT_COUNTS,
+    DIAGNOSTICS_REQUEST_KEY,
     LIGHT_PROPERTY,
     NEUTRAL_WHITE_RGB,
     STATE_TOLERANCES,
@@ -31,7 +32,7 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     LIGHT_PROPERTY.TRANSITION,
     LIGHT_PROPERTY.RESTART,
     LIGHT_PROPERTY.STATE,
-    LIGHT_PROPERTY.DIAGNOSTICS,
+    DIAGNOSTICS_REQUEST_KEY,
 ]);
 
 function clamp(value: number, min: number, max: number): number {

@@ -64,9 +64,14 @@ export const LIGHT_PROPERTY = {
     HS_COLOR: "hs_color",
     TRANSITION: "transition",
     RESTART: "restart",
-    /** Diagnostics query key; never part of a light command payload. */
-    DIAGNOSTICS: "diagnostics",
 } as const;
+
+/**
+ * Request key on the universal effect topic asking for a capability and strategy report, and the
+ * topic segment the answer is published on. An extension control key, deliberately not part of
+ * `LIGHT_PROPERTY` or any light command payload.
+ */
+export const DIAGNOSTICS_REQUEST_KEY = "diagnostics";
 
 export const TOPIC_CONSTANTS = {
     DEFAULT_BASE_TOPIC: "zigbee2mqtt",
@@ -75,7 +80,7 @@ export const TOPIC_CONSTANTS = {
     SET_SEGMENT: "set",
     GET_SEGMENT: "get",
     AVAILABILITY_SEGMENT: "availability",
-    DIAGNOSTICS_SEGMENT: "diagnostics",
+    DIAGNOSTICS_SEGMENT: DIAGNOSTICS_REQUEST_KEY,
     HA_LIGHT_COMPONENT: "light",
     HA_CONFIG_SEGMENT: "config",
     CONFIG_ENV_VAR: "Z2M_UNIVERSAL_EFFECTS_CONFIG",

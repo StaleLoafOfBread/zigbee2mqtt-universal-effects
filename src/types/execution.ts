@@ -64,8 +64,11 @@ export interface ExecutionReport {
  * rejected, and the capability facts behind those rejections.
  */
 export interface ResolutionExplanation {
-    readonly selectedStrategy: RenderingStrategy;
+    /** The tier that produced a plan. Absent when no tier applies at all. */
+    readonly selectedStrategy?: RenderingStrategy;
     readonly steps: readonly ResolutionStep[];
+    /** Why no strategy applied; present only when `selectedStrategy` is absent. */
+    readonly reason?: string;
 }
 
 export interface ResolutionStep {
@@ -76,6 +79,8 @@ export interface ResolutionStep {
 
 export interface DiscoveryExplanation {
     readonly capabilities: DeviceCapabilities;
+    /** False when Zigbee2MQTT reports the device offline, so a request would be skipped. */
+    readonly available: boolean;
     readonly resolution?: ResolutionExplanation;
 }
 

@@ -1,6 +1,7 @@
 import {loadConfig} from "../config/validation.js";
 import {
     AVAILABILITY_STATES,
+    DIAGNOSTICS_REQUEST_KEY,
     HA_DISCOVERY_QOS,
     LIGHT_PROPERTY,
     STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
@@ -222,25 +223,13 @@ export class UniversalLightEffectsExtension {
     }
 
     /**
-     * Explains what capability discovery found for an entity and, when an effect is named, which
+     * Explains what capability discovery found for a device and, when an effect is named, which
      * rendering strategy it resolves to and why stronger strategies were rejected. Read-only: it
      * consults the same capability cache the executor uses and sends no commands.
      */
-    public explainCapabilities(entity: Z2MEntity, requestedEffect?: string): DiscoveryExplanation {
-        const now = Date.now();
+    public explainCapabilities(device: Z2MDevice, requestedEffect?: string): DiscoveryExplanation {
         const request = requestedEffect === undefined ? undefined : parseEffectRequest({effect: requestedEffect});
-
-        if (entity.isDevice()) {
-            return this.executor.explainDevice(entity, now, request);
-        }
-
-        // A group has no capabilities of its own; report the first member's view, which is what a
-        // group request to a uniform group resolves against.
-        const [firstMember] = [...entity.membersDevices()];
-        if (!firstMember) {
-            throw new Error(`Group '${entity.name}' has no member devices to explain.`);
-        }
-        return this.executor.explainDevice(firstMember, now, request);
+        return this.executor.explainDevice(device, request);
     }
 
     public async executeUniversalEffect(
@@ -284,12 +273,25 @@ export class UniversalLightEffectsExtension {
 
     private answerDiagnostics(entity: Z2MEntity, query: unknown): void {
         const requestedEffect = typeof query === "string" && query.trim().length > 0 ? query.trim() : undefined;
+
+        // A group resolves per member, so answer per member instead of pretending one answer covers it.
+        const explanations = this.getTargetDevices(entity).map((device) =>
+            this.explainCapabilities(device, requestedEffect),
+        );
         const response = {
             entity: entity.name,
             ...(requestedEffect === undefined ? {} : {effect: requestedEffect}),
-            explanation: this.explainCapabilities(entity, requestedEffect),
+            explanations,
+            ...(explanations.length === 0
+                ? {reason: `Entity '${entity.name}' has no member devices to explain.`}
+                : {}),
         };
-        this.diagnostics.info(`Diagnostics requested for '${entity.name}'.`);
+        this.diagnostics.info(
+            `Diagnostics requested for '${entity.name}' (${explanations.length} device(s)).`,
+        );
+        for (const explanation of explanations) {
+            this.diagnostics.logDiscoveryExplanation(explanation);
+        }
 
         // Best effort: the reply is what a user asked for, so a failed publish is logged, not thrown.
         this.runEventHandler("diagnostics reply", entity.name, () =>
@@ -370,7 +372,7 @@ export class UniversalLightEffectsExtension {
             return;
         }
 
-        const diagnosticQuery = payload[LIGHT_PROPERTY.DIAGNOSTICS];
+        const diagnosticQuery = payload[DIAGNOSTICS_REQUEST_KEY];
         if (diagnosticQuery !== undefined) {
             // Answer on `<base_topic>/<entity>/diagnostics` instead of controlling the light.
             this.answerDiagnostics(parsedTopic.entity, diagnosticQuery);

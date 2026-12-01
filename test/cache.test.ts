@@ -1,13 +1,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {CAPABILITY_CACHE_TTL_MS} from "../src/constants/index.js";
-import UniversalLightEffectsExtension from "../src/index.js";
 import type {Z2MDevice, Z2MExpose, Z2MGroup} from "../src/types/z2m.js";
-import {
-    createMockGroup,
-    createMockRuntime,
-    createNewHueBulb,
-    type MockRuntime,
-} from "./fixtures.js";
+import {createExtension, createMockGroup, createMockRuntime, createNewHueBulb} from "./fixtures.js";
 
 interface ExposesTracker {
     readonly calls: number;
@@ -43,21 +37,6 @@ const FROZEN_CLOCK_START_MS = Date.parse("2026-01-01T00:00:00.000Z");
 function freezeClock(): void {
     vi.useFakeTimers();
     vi.setSystemTime(FROZEN_CLOCK_START_MS);
-}
-
-function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
-    return new UniversalLightEffectsExtension(
-        runtime.zigbee,
-        runtime.mqtt,
-        runtime.state,
-        runtime.publishEntityState,
-        runtime.eventBus,
-        undefined,
-        undefined,
-        undefined,
-        runtime.settings,
-        runtime.logger,
-    );
 }
 
 describe("Capability Discovery Cache", () => {

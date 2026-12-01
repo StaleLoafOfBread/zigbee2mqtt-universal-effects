@@ -1,22 +1,28 @@
 import {describe, expect, it} from "vitest";
-import {createBrightnessOnlyBulb, createMockRuntime, createNewHueBulb} from "./fixtures.js";
 import {formatDiscoveryExplanation} from "../src/diagnostics/logger.js";
 import type {ResolutionStep} from "../src/types/execution.js";
-import UniversalLightEffectsExtension from "../src/index.js";
+import {
+    createBrightnessOnlyBulb,
+    createExtension,
+    createMockGroup,
+    createMockRuntime,
+    createNewHueBulb,
+    createNonLightDevice,
+} from "./fixtures.js";
 
-function createExtension(runtime: ReturnType<typeof createMockRuntime>): UniversalLightEffectsExtension {
-    return new UniversalLightEffectsExtension(
-        runtime.zigbee,
-        runtime.mqtt,
-        runtime.state,
-        runtime.publishEntityState,
-        runtime.eventBus,
-        undefined,
-        undefined,
-        undefined,
-        runtime.settings,
-        runtime.logger,
-    );
+interface ReplyShape {
+    readonly entity: string;
+    readonly effect?: string;
+    readonly reason?: string;
+    readonly explanations: ReadonlyArray<{
+        readonly capabilities: {readonly friendlyName: string; readonly supportsColor: boolean};
+        readonly available: boolean;
+        readonly resolution?: {
+            readonly selectedStrategy?: string;
+            readonly reason?: string;
+            readonly steps: readonly ResolutionStep[];
+        };
+    }>;
 }
 
 function stepFor(steps: readonly ResolutionStep[], strategy: ResolutionStep["strategy"]): ResolutionStep {
@@ -27,15 +33,41 @@ function stepFor(steps: readonly ResolutionStep[], strategy: ResolutionStep["str
     return step;
 }
 
-describe("Capability Discovery Explanations", () => {
-    it("reports what discovery found for a device", async () => {
-        const hue = createNewHueBulb("0x01", "Hue A");
-        const runtime = createMockRuntime([hue]);
-        const ext = createExtension(runtime);
+/** Asks for diagnostics over MQTT and returns the parsed reply the extension published. */
+async function diagnosticsFor(
+    runtime: ReturnType<typeof createMockRuntime>,
+    entityName: string,
+    query: unknown,
+): Promise<ReplyShape> {
+    const ext = createExtension(runtime);
+    await ext.start();
 
-        const {capabilities, resolution} = ext.explainCapabilities(hue);
+    runtime.eventBus.emitMQTTMessage({
+        topic: `zigbee2mqtt/${entityName}/universal_effect`,
+        message: JSON.stringify({diagnostics: query}),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    await ext.stop();
+
+    const reply = runtime.publishedMqtt.find(
+        (message) => message.topic === `zigbee2mqtt/${entityName}/diagnostics`,
+    );
+    if (!reply) {
+        throw new Error(`No diagnostics reply published for '${entityName}'.`);
+    }
+    return JSON.parse(reply.payload) as ReplyShape;
+}
+
+describe("Capability Discovery Explanations", () => {
+    it("reports what discovery found for a device", () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const ext = createExtension(createMockRuntime([hue]));
+
+        const {capabilities, available, resolution} = ext.explainCapabilities(hue);
 
         expect(resolution).toBeUndefined();
+        expect(available).toBe(true);
         expect(capabilities.friendlyName).toBe("Hue A");
         expect(capabilities.isLight).toBe(true);
         expect(capabilities.supportsColor).toBe(true);
@@ -43,10 +75,9 @@ describe("Capability Discovery Explanations", () => {
         expect(capabilities.supportedNativeEffects).toContain("cosmos");
     });
 
-    it("explains every rejected tier behind a brightness-only fallback", async () => {
+    it("explains every rejected tier behind a brightness-only fallback", () => {
         const dimmable = createBrightnessOnlyBulb("0x05", "Dimmable Bulb");
-        const runtime = createMockRuntime([dimmable]);
-        const ext = createExtension(runtime);
+        const ext = createExtension(createMockRuntime([dimmable]));
 
         const explanation = ext.explainCapabilities(dimmable, "cosmos");
         const steps = explanation.resolution?.steps ?? [];
@@ -68,8 +99,7 @@ describe("Capability Discovery Explanations", () => {
 
     it("stops the tier walk at the first strategy that applies", () => {
         const hue = createNewHueBulb("0x01", "Hue A");
-        const runtime = createMockRuntime([hue]);
-        const ext = createExtension(runtime);
+        const ext = createExtension(createMockRuntime([hue]));
 
         const steps = ext.explainCapabilities(hue, "cosmos").resolution?.steps ?? [];
 
@@ -93,10 +123,45 @@ describe("Capability Discovery Explanations", () => {
         expect(stepFor(steps, "native").reason).toContain("unsupported: [cosmos]");
     });
 
+    it("reports an unknown effect name instead of looking like a discovery-only answer", () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const ext = createExtension(createMockRuntime([hue]));
+
+        const explanation = ext.explainCapabilities(hue, "cosmosz");
+
+        expect(explanation.resolution?.selectedStrategy).toBeUndefined();
+        expect(explanation.resolution?.steps).toEqual([]);
+        expect(explanation.resolution?.reason).toContain("Unsupported universal effect 'cosmosz'");
+
+        expect(formatDiscoveryExplanation(explanation)).toContain(
+            "no strategy applied: Unsupported universal effect 'cosmosz'",
+        );
+    });
+
+    it("reports a device that exposes no light capability", () => {
+        const sensor = createNonLightDevice("0x99", "Temp Sensor");
+        const ext = createExtension(createMockRuntime([sensor]));
+
+        const explanation = ext.explainCapabilities(sensor, "cosmos");
+
+        expect(explanation.resolution?.selectedStrategy).toBeUndefined();
+        expect(explanation.resolution?.reason).toContain("does not expose light capabilities");
+    });
+
+    it("reports an offline device so its strategy is not mistaken for a live command", () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const ext = createExtension(createMockRuntime([hue]));
+        ext.getLogicalStateStore().setDeviceAvailability("0x01", false);
+
+        const explanation = ext.explainCapabilities(hue, "cosmos");
+
+        expect(explanation.available).toBe(false);
+        expect(formatDiscoveryExplanation(explanation)).toContain("offline (requests are skipped)");
+    });
+
     it("renders a human-readable report naming each tier in attempt order", () => {
         const dimmable = createBrightnessOnlyBulb("0x05", "Dimmable Bulb");
-        const runtime = createMockRuntime([dimmable]);
-        const ext = createExtension(runtime);
+        const ext = createExtension(createMockRuntime([dimmable]));
 
         const report = formatDiscoveryExplanation(ext.explainCapabilities(dimmable, "cosmos"));
 
@@ -112,48 +177,74 @@ describe("Capability Discovery Explanations", () => {
     it("answers a diagnostics query on MQTT without commanding the light", async () => {
         const dimmable = createBrightnessOnlyBulb("0x05", "Dimmable Bulb");
         const runtime = createMockRuntime([dimmable]);
-        const ext = createExtension(runtime);
-        await ext.start();
 
-        runtime.eventBus.emitMQTTMessage({
-            topic: "zigbee2mqtt/Dimmable Bulb/universal_effect",
-            message: JSON.stringify({diagnostics: "cosmos"}),
-        });
-        await new Promise((resolve) => setImmediate(resolve));
+        const reply = await diagnosticsFor(runtime, "Dimmable Bulb", "cosmos");
 
-        expect(runtime.emittedMqttMessages.filter((m) => m.topic.endsWith("/set"))).toEqual([]);
+        expect(runtime.emittedMqttMessages.filter((message) => message.topic.endsWith("/set"))).toEqual([]);
+        expect(reply.entity).toBe("Dimmable Bulb");
+        expect(reply.effect).toBe("cosmos");
+        expect(reply.explanations).toHaveLength(1);
+        expect(reply.explanations[0]?.capabilities.supportsColor).toBe(false);
+        expect(reply.explanations[0]?.resolution?.selectedStrategy).toBe("brightness_only");
+    });
 
-        const reply = runtime.publishedMqtt.find((m) => m.topic === "zigbee2mqtt/Dimmable Bulb/diagnostics");
-        expect(reply).toBeDefined();
-        const parsed = JSON.parse(reply!.payload) as {
-            entity: string;
-            effect: string;
-            explanation: {capabilities: {supportsColor: boolean}; resolution: {selectedStrategy: string}};
-        };
-        expect(parsed.entity).toBe("Dimmable Bulb");
-        expect(parsed.effect).toBe("cosmos");
-        expect(parsed.explanation.capabilities.supportsColor).toBe(false);
-        expect(parsed.explanation.resolution.selectedStrategy).toBe("brightness_only");
+    it("summarises the answer at info and writes the full report only at debug", async () => {
+        const dimmable = createBrightnessOnlyBulb("0x05", "Dimmable Bulb");
+        const quiet = createMockRuntime([dimmable]);
+        await diagnosticsFor(quiet, "Dimmable Bulb", "cosmos");
 
-        await ext.stop();
+        const infoMessages = quiet.logs.filter((entry) => entry.level === "info").map((entry) => entry.message);
+        expect(infoMessages.some((message) => message.includes("Discovered 'Dimmable Bulb'"))).toBe(true);
+        expect(infoMessages.some((message) => message.includes("strategy=brightness only"))).toBe(true);
+        expect(infoMessages.some((message) => message.includes("Capability discovery for"))).toBe(false);
+
+        const verbose = createMockRuntime([dimmable], [], {logging: {level: "debug"}});
+        await diagnosticsFor(verbose, "Dimmable Bulb", "cosmos");
+
+        const debugMessages = verbose.logs.filter((entry) => entry.level === "debug").map((entry) => entry.message);
+        expect(debugMessages.some((message) => message.includes("Capability discovery for 'Dimmable Bulb'"))).toBe(
+            true,
+        );
+        expect(debugMessages.some((message) => message.includes("selected   brightness only"))).toBe(true);
     });
 
     it("answers a bare diagnostics query with discovery facts only", async () => {
         const hue = createNewHueBulb("0x01", "Hue A");
-        const runtime = createMockRuntime([hue]);
-        const ext = createExtension(runtime);
-        await ext.start();
 
-        runtime.eventBus.emitMQTTMessage({
-            topic: "zigbee2mqtt/Hue A/universal_effect",
-            message: JSON.stringify({diagnostics: true}),
-        });
-        await new Promise((resolve) => setImmediate(resolve));
+        const reply = await diagnosticsFor(createMockRuntime([hue]), "Hue A", true);
 
-        const reply = runtime.publishedMqtt.find((m) => m.topic === "zigbee2mqtt/Hue A/diagnostics");
-        const parsed = JSON.parse(reply!.payload) as {explanation: {resolution?: unknown}};
-        expect(parsed.explanation.resolution).toBeUndefined();
+        expect(reply.effect).toBeUndefined();
+        expect(reply.explanations).toHaveLength(1);
+        expect(reply.explanations[0]?.resolution).toBeUndefined();
+    });
 
-        await ext.stop();
+    it("explains every member of a group rather than one member's view", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const dimmable = createBrightnessOnlyBulb("0x05", "Dimmable Bulb");
+        const group = createMockGroup(7, "Living Room", [hue, dimmable]);
+        const runtime = createMockRuntime([hue, dimmable], [group]);
+
+        const reply = await diagnosticsFor(runtime, "Living Room", "cosmos");
+
+        expect(reply.entity).toBe("Living Room");
+        expect(reply.explanations.map((entry) => entry.capabilities.friendlyName)).toEqual([
+            "Hue A",
+            "Dimmable Bulb",
+        ]);
+        expect(reply.explanations.map((entry) => entry.resolution?.selectedStrategy)).toEqual([
+            "native",
+            "brightness_only",
+        ]);
+    });
+
+    it("explains why an empty group has nothing to report", async () => {
+        const group = createMockGroup(9, "Empty Group", []);
+        const runtime = createMockRuntime([], [group]);
+
+        const reply = await diagnosticsFor(runtime, "Empty Group", "cosmos");
+
+        expect(reply.explanations).toEqual([]);
+        expect(reply.reason).toContain("no member devices to explain");
+        expect(runtime.logs.filter((entry) => entry.level === "error")).toEqual([]);
     });
 });

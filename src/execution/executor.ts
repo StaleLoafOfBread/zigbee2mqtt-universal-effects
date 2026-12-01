@@ -115,19 +115,22 @@ export class EffectExecutor {
      */
     public explainDevice(
         device: Z2MDevice,
-        now: number,
         request?: EffectRequestParameters,
+        now: number = Date.now(),
     ): DiscoveryExplanation {
         const capabilities = this.getCapabilities(device, [...this.deps.zigbee.groupsIterator()], now);
+        const available = this.deps.stateStore.isDeviceAvailable(device.ieeeAddr);
         if (!request) {
-            return {capabilities};
+            return {capabilities, available};
         }
 
+        // Every outcome carries an explanation, including early rejections such as an unknown
+        // effect name, so the answer never looks like a plain discovery report.
         const outcome = resolveEffectForDevice(request, capabilities, {
             config: this.deps.config,
             randomFn: () => 0,
         });
-        return {capabilities, resolution: outcome.explanation};
+        return {capabilities, available, resolution: outcome.explanation};
     }
 
     /**
