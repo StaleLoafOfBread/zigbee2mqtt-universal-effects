@@ -60,8 +60,8 @@ the first restart, and no retained topics need clearing.
 Effects are accepted on both command topics, so an effect request never degrades into a plain
 "turn on":
 
-- `<base_topic>/<entity>[/<endpoint>]/universal_effect` — the clean path. Home Assistant publishes
-  here, and the extension sends exactly one translated command per compatible target.
+- `<base_topic>/<entity>[/<endpoint>]/universal_effect` — the clean path. The extension sends exactly
+  one translated command per compatible target.
 - `<base_topic>/<entity>[/<endpoint>]/set` — Zigbee2MQTT's standard command topic. An effect request
   here is resolved the same way, but Zigbee2MQTT itself also processes the raw payload first, so the
   light can briefly receive an `effect` value its converter does not implement before the translated
@@ -69,14 +69,13 @@ Effects are accepted on both command topics, so an effect request never degrades
 
 The patched discovery config rewrites the light's `command_topic` to the `universal_effect` topic, so
 Home Assistant normally uses the clean path. To see which one your entity is using, read the retained
-config that Home Assistant uses:
+config that Home Assistant will use:
 
 ```bash
 mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
 ```
 
-A `command_topic` ending in `/universal_effect` is patched; one ending in `/set` is not, though
-effect requests still work through the `/set` fallback above.
+A `command_topic` ending in `/universal_effect` is patched; one ending in `/set` is not.
 
 ### Optional Configuration
 
