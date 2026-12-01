@@ -55,6 +55,33 @@ subscribes to the retained `homeassistant/light/+/+/config` topics and republish
 with the patched payload, so an existing install activates on the first restart and no retained
 topics need clearing.
 
+### Which topic Home Assistant uses
+
+Effects are accepted on both command topics, so an effect request never degrades into a plain
+"turn on":
+
+- `<base_topic>/<entity>[/<endpoint>]/universal_effect` — the clean path. Once the retained discovery
+  config is patched, Home Assistant publishes here, and the extension sends exactly one translated
+  command per compatible target.
+- `<base_topic>/<entity>[/<endpoint>]/set` — Zigbee2MQTT's standard command topic. An effect request
+  here is resolved the same way, but Zigbee2MQTT itself also processes the raw payload first, so the
+  light can briefly receive an `effect` value its converter does not implement before the translated
+  command arrives.
+
+The patched discovery config rewrites the light's `command_topic` to the `universal_effect` topic, so
+Home Assistant normally uses the clean path. To see which one your entity is using, read the retained
+config that Home Assistant consumed:
+
+```bash
+mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
+```
+
+The line for your light ends in `/universal_effect` when it is patched, and in `/set` when Home
+Assistant is still holding a config published before the extension was installed. The extension
+republishes retained light configs on every start and patches outgoing ones as Zigbee2MQTT builds
+them, so restarting Zigbee2MQTT is enough to move an existing entity across. Until then, effects keep
+working through the `/set` fallback above.
+
 ### Optional Configuration
 
 Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z2M_UNIVERSAL_EFFECTS_CONFIG=/path/to/config.json`) so Zigbee2MQTT's strict `configuration.yaml` schema validator stays happy:

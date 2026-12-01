@@ -435,6 +435,16 @@ export class UniversalLightEffectsExtension {
         }
     }
 
+    /** Republishes a patched discovery config on its retained topic. */
+    private async publishPatchedDiscovery(patched: {relativeTopic: string; payload: string}): Promise<void> {
+        // `skipReceive` keeps the republished config from coming back to this extension as a command.
+        await this.mqtt.publish(patched.relativeTopic, patched.payload, {
+            clientOptions: {retain: true, qos: HA_DISCOVERY_QOS},
+            baseTopic: this.discoveryTopic,
+            skipReceive: true,
+        });
+    }
+
     /**
      * Patches a retained Home Assistant light discovery config delivered by the broker. Returns true
      * for every light discovery topic, so it is never mistaken for a command.
@@ -452,17 +462,15 @@ export class UniversalLightEffectsExtension {
             typeof commandTopic !== "string" ||
             !parseCommandTopic(commandTopic, this.baseTopic, this.zigbee)
         ) {
+            this.diagnostics.debug(
+                `Ignoring retained discovery config ${topic}: its command topic does not belong to a known entity.`,
+            );
             return true;
         }
 
         const patched = patchLightDiscoveryMessage(topic, payload, this.discoveryTopic, this.baseTopic);
         if (patched?.patched) {
-            // `skipReceive` keeps the republished config from coming back as a command.
-            await this.mqtt.publish(patched.relativeTopic, patched.payload, {
-                clientOptions: {retain: true, qos: HA_DISCOVERY_QOS},
-                baseTopic: this.discoveryTopic,
-                skipReceive: true,
-            });
+            await this.publishPatchedDiscovery(patched);
         }
         return true;
     }
@@ -494,10 +502,17 @@ export class UniversalLightEffectsExtension {
             return;
         }
 
-        await this.mqtt.publish(patched.relativeTopic, patched.payload, {
-            clientOptions: {retain: true, qos: HA_DISCOVERY_QOS},
-            baseTopic: this.discoveryTopic,
-            skipReceive: true,
+        // Zigbee2MQTT emits `mqttMessagePublished` *before* it hands the payload to the MQTT
+        // client (lib/mqtt.ts). Publishing the patch from inside this listener would therefore put
+        // it on the wire first, and the original retained config published right after would
+        // overwrite it on the same topic, leaving Home Assistant with an unpatched command topic.
+        // One microtask later the original publish has been queued, so the patched payload is the
+        // message that lands last. Not a timer: nothing is scheduled against wall-clock time.
+        const patchedMessage = patched;
+        queueMicrotask(() => {
+            void this.runEventHandler("published message", data.topic, () =>
+                this.publishPatchedDiscovery(patchedMessage),
+            );
         });
     }
 }
