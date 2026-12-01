@@ -12,16 +12,16 @@ Every bulb is resolved on its own, so a mixed group can render one request diffe
 
 | # | Tier | What the bulb receives | Example bulb |
 | --- | --- | --- | --- |
-| 1 | `native` | The bulb advertises an effect with the same name, so it runs its own hardware effect. An animated effect also receives a palette colour and the effect's default brightness. | ChromaSync Hue or Hue colour, running an effect it advertises |
-| 2 | `native_substitution` | A native effect from the effect's substitution list runs instead of the requested one, tinted with a palette colour where the bulb allows it. | Hue asked for `christmas`, which it lacks, so it runs native `sparkle` |
-| 3 | `static_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. | IKEA TRADFRI GU10 CWS 380 lm, or a Third Reality nightlight |
-| 4 | `tunable_white` | The bulb receives the effect's fallback colour temperature, with its fallback brightness. | a colour-temperature bulb with no colour channel |
+| 1 | `native` | The bulb advertises an effect with the same name, so it runs its own hardware effect. An animated effect also receives a palette colour and the effect's default brightness. | ChromaSync Hue on `cosmos` |
+| 2 | `native_substitution` | A native effect from the effect's substitution list runs instead of the requested one, tinted with a palette colour where the bulb allows it. | ChromaSync Hue on `christmas` |
+| 3 | `static_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. | IKEA TRADFRI GU10 CWS on `cosmos` |
+| 4 | `tunable_white` | The bulb receives the effect's fallback colour temperature, with its fallback brightness. | Adjustable white on `cosmos` |
 | 5 | `brightness_only` | The bulb simply turns on at the effect's fallback brightness. | a dimmable bulb with no colour or white control |
 | 6 | `on_off` | The bulb only supports on/off, so the effect becomes a plain “on”. | a bulb that can only switch |
 
 - **User parameters win.** A colour (`color`, `rgb_color`, `xy_color`, `hs_color` or a hex string), `color_temp`/`color_temp_kelvin`, `brightness`/`brightness_pct` and `transition` on the request override the effect defaults, and an explicit colour replaces the palette.
 - **Static colour selection.** Without a user colour the effect's palette supplies the colour: `palette_selection.strategy` picks `random` (the default) or `first`. The palette is a set of candidate colours, not a cycle; only the animated effects change colour over time.
-- **Animated palettes.** `christmas`, `halloween`, `patriotic`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is always a different palette colour, and every step re-sends the plan's full payload so a native effect survives the cycle. `prism` never activates a native effect: it sets plain colours and stops any effect that was already running.
+- **Animated palettes.** `christmas`, `halloween`, `patriotic`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is always a different palette colour, and every step re-sends the plan's full payload, so the brightness, passthrough properties and effect stop survive the cycle. None of them activates a native effect: they set plain colours and stop any effect already running.
 - **Palette overrides.** A request can replace an animated palette with 2–16 colours via `effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the schedule with `effect_speed` (0–1, default 0.5) and choose `random` or `sequence` order with `effect_mode`.
 - **Colour temperature is a white fallback.** The `tunable_white` tier renders the effect as the listed Kelvin value, clamped to the bulb's own range; the swatch shows that white point.
 
@@ -51,7 +51,7 @@ Groups accept the palette selection keys under `group_overrides.<group friendly 
 {
   "device_overrides": {
     "Kitchen Table 01": {
-      "preferred_substitutions": {"halloween": "fireplace"},
+      "preferred_substitutions": {"sunset": "fireplace"},
       "palette_selection": {"strategy": "first"}
     }
   },
@@ -75,6 +75,16 @@ Groups accept the palette selection keys under `group_overrides.<group friendly 
 | On/off switch | `on_off` | `{"state":"ON"}` |
 
 The first two rows are what your Hue bulbs do: they advertise most effects themselves, and for one they lack they run a native substitute with the palette colour as its tint. The RGB row is what the IKEA TRADFRI GU10 CWS 380 lm and the nightlights get, because neither has effect support we could confirm; it receives the effect's first palette colour, `#ff480c`, at 65% brightness. A bulb with no colour channel receives the effect's fallback white point instead, 2000 K (500 mireds, inside this bulb's 153–500 range), at the fallback brightness of 55%; the dimmer below it receives only that brightness, and the switch only turns on.
+
+## What an animated effect sends
+
+`christmas` is animated, so it is the one case where a request keeps sending commands after the first one. With the default configuration:
+
+1. **The first command** is an ordinary plan: the colour `palette_selection.strategy` chose (the first entry, `#dc1e1e`, in this example), at the effect's default brightness. `{"state":"ON","color":{"r":220,"g":30,"b":30},"brightness":254}`
+2. **A dwell timer is armed** for a random 1–30 minutes. Nothing is sent while it waits, and the timer is `unref`'d so a pending step never holds Zigbee2MQTT open.
+3. **When it fires, the next colour is chosen** from the palette: `random` (the default) picks any colour other than the one showing, so a two-colour palette alternates, while `sequence` walks the palette in order and wraps around.
+4. **That step is one command**: the new colour, the same brightness, and a fade (here `#008c3c` fading in at 22 s, one value out of the random 15–30 s range). `{"state":"ON","color":{"r":0,"g":140,"b":60},"transition":22,"brightness":254}` A bulb with no level control has nothing to fade, so it receives the colour with no `transition` property at all.
+5. **The next dwell is armed**, so the bulb keeps fading between palette colours. On a bulb running a native effect, every step also re-sends `effect`, so the hardware effect keeps running and only its tint changes. `effect_speed` scales the dwell and the fade alike (0 is a quarter speed, 1 four times faster), and any new request, manual control, off or offline report, removal or stop cancels the cycle.
 
 ## How it renders on real bulbs
 
@@ -115,7 +125,7 @@ _Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqt
 | `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
 | `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `static_rgb` | `static_rgb` |
 | `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
-| `prism` | `static_rgb` | `static_rgb` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `prism` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
 
 A cell names the tier the bulb stops at. An effect in parentheses is the native effect the bulb runs instead of the requested one, with the palette colour applied as its tint.
 
@@ -364,8 +374,8 @@ Each bulb alternates between red and green on its own random schedule
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/christmas.svg" alt="christmas default colours: #dc1e1e, #008c3c" width="86"> `#dc1e1e` `#008c3c` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `native` → `native_substitution` (`sparkle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
-| Native tint | Each cycle step re-sends the native effect together with the next palette colour, at the effect's default brightness. |
+| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `sparkle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/christmas-white.svg" alt="christmas white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 60% (152 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–1), `effect_mode` (`random` or `sequence`) |
@@ -379,8 +389,8 @@ Each bulb cycles between slime green, purple, and orange
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/halloween.svg" alt="halloween default colours: #78dc1e, #9628d2, #ff7814" width="130"> `#78dc1e` `#9628d2` `#ff7814` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `native` → `native_substitution` (`fireplace`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
-| Native tint | Each cycle step re-sends the native effect together with the next palette colour, at the effect's default brightness. |
+| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `fireplace` (colour tinting required) |
 | White fallback | <img src="effect-palettes/halloween-white.svg" alt="halloween white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 60% (152 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–1), `effect_mode` (`random` or `sequence`) |
@@ -394,8 +404,8 @@ Each bulb cycles between red, white, and blue
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/patriotic.svg" alt="patriotic default colours: #dc1e1e, #ffffff, #193cc8" width="130"> `#dc1e1e` `#ffffff` `#193cc8` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `native` → `native_substitution` (`sparkle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
-| Native tint | Each cycle step re-sends the native effect together with the next palette colour, at the effect's default brightness. |
+| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `sparkle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/patriotic-white.svg" alt="patriotic white fallback: 4000 K" width="42"> 4000 K (250 mireds) at 65% (165 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–1), `effect_mode` (`random` or `sequence`) |
@@ -411,7 +421,7 @@ Each bulb cycles through pure, fully saturated hues, or any palette supplied wit
 | Default brightness | 100% (254 of 254) |
 | Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
-| Substitutes | none built in |
+| Substitutes | `opal` (colour tinting required) |
 | White fallback | <img src="effect-palettes/prism-white.svg" alt="prism white fallback: 3000 K" width="42"> 3000 K (333 mireds) at 75% (191 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–1), `effect_mode` (`random` or `sequence`) |
 

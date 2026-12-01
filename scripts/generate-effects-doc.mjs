@@ -42,12 +42,12 @@ const STRATEGY_SUMMARIES = {
     on_off: "The bulb only supports on/off, so the effect becomes a plain \u201con\u201d.",
 };
 
+
 const BUNDLE_EXPORTS = [
     "EFFECT_DEFINITIONS",
     "UNIVERSAL_EFFECTS",
     "RENDERING_STRATEGIES",
     "ANIMATED_EFFECT_NAMES",
-    "STATIC_ONLY_EFFECT_NAMES",
     "EFFECT_PALETTE_LIMITS",
     "EFFECT_SPEED_LIMITS",
     "EFFECT_MODES",
@@ -60,15 +60,40 @@ const BUNDLE_EXPORTS = [
     "kelvinToMireds",
 ];
 
-/** A concrete bulb per tier, so the table names hardware instead of only abstractions. */
-const STRATEGY_EXAMPLES = {
-    native: "ChromaSync Hue or Hue colour, running an effect it advertises",
-    native_substitution: "Hue asked for `christmas`, which it lacks, so it runs native `sparkle`",
-    static_rgb: "IKEA TRADFRI GU10 CWS 380 lm, or a Third Reality nightlight",
-    tunable_white: "a colour-temperature bulb with no colour channel",
+/** Tiers no captured bulb reaches keep a plain description instead of a device name. */
+const GENERIC_TIER_EXAMPLES = {
+    native_substitution: "a bulb advertising `candle` but not the requested effect",
     brightness_only: "a dimmable bulb with no colour or white control",
     on_off: "a bulb that can only switch",
 };
+
+/**
+ * The bulb that demonstrates each tier, taken from the committed device profiles: the first profile
+ * and effect whose real resolution lands on that tier.
+ */
+function buildTierExamples(profiles) {
+    const examples = new Map();
+    for (const strategy of RENDERING_STRATEGIES) {
+        let best;
+        for (const profile of profiles) {
+            const matching = UNIVERSAL_EFFECTS.filter((name) => {
+                const outcome = resolveEffectForDevice(
+                    {effect: name, passthroughProperties: {}},
+                    profile.capabilities,
+                    {config: DEFAULT_CONFIG, randomFn: () => 0},
+                );
+                return outcome.ok && outcome.plan.renderingStrategy === strategy;
+            });
+            if (matching.length > 0 && (best === undefined || matching.length > best.matching.length)) {
+                best = {profile, matching};
+            }
+        }
+        if (best !== undefined) {
+            examples.set(strategy, `${best.profile.label} on ${code(best.matching[0])}`);
+        }
+    }
+    return examples;
+}
 
 const code = (value) => "`" + value + "`";
 
@@ -120,7 +145,6 @@ const {
     UNIVERSAL_EFFECTS,
     RENDERING_STRATEGIES,
     ANIMATED_EFFECT_NAMES,
-    STATIC_ONLY_EFFECT_NAMES,
     EFFECT_PALETTE_LIMITS,
     EFFECT_SPEED_LIMITS,
     EFFECT_MODES,
@@ -219,12 +243,12 @@ function substitutionLabel(definition, withRequirements) {
         .join(", ");
 }
 
-function isStaticOnly(definition) {
-    return STATIC_ONLY_EFFECT_NAMES.includes(definition.name);
+function isPaletteCycleOnly(definition) {
+    return isAnimatedEffect(definition.name);
 }
 
 function resolutionOrder(definition) {
-    if (isStaticOnly(definition)) {
+    if (isPaletteCycleOnly(definition)) {
         return RENDERING_STRATEGIES.filter((strategy) => strategy !== "native" && strategy !== "native_substitution")
             .map(code)
             .join(" \u2192 ");
@@ -238,14 +262,8 @@ function resolutionOrder(definition) {
 }
 
 function nativeTint(definition) {
-    if (isStaticOnly(definition)) {
+    if (isPaletteCycleOnly(definition)) {
         return "Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first.";
-    }
-    if (isAnimatedEffect(definition.name)) {
-        return (
-            "Each cycle step re-sends the native effect together with the next palette colour, at " +
-            "the effect's default brightness."
-        );
     }
     if (!definition.supportsColorOverrideWithNative) {
         return `Ignored: ${code(definition.name)} is a native effect that takes no colour, so the palette is never sent with it.`;
@@ -253,10 +271,10 @@ function nativeTint(definition) {
     return "Only applied when the request supplies a colour; the effect's palette is not sent at this tier.";
 }
 
-function buildTierTable() {
+function buildTierTable(tierExamples) {
     const rows = RENDERING_STRATEGIES.map((strategy, index) => {
         const summary = STRATEGY_SUMMARIES[strategy];
-        const example = STRATEGY_EXAMPLES[strategy];
+        const example = tierExamples.get(strategy) ?? GENERIC_TIER_EXAMPLES[strategy];
         if (summary === undefined || example === undefined) {
             throw new Error(`No documentation for rendering strategy '${strategy}'.`);
         }
@@ -286,10 +304,9 @@ function buildNotes() {
             `${EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 60000} minute dwell, over a ` +
             `${EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS}\u2013` +
             `${EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS} s transition. The next colour is always a ` +
-            "different palette colour, and every step re-sends the plan's full payload so a native " +
-            "effect survives the cycle. " +
-            `${STATIC_ONLY_EFFECT_NAMES.map(code).join(", ")} never activates a native effect: it ` +
-            "sets plain colours and stops any effect that was already running.",
+            "different palette colour, and every step re-sends the plan's full payload, so the " +
+            "brightness, passthrough properties and effect stop survive the cycle. None of them " +
+            "activates a native effect: they set plain colours and stop any effect already running.",
         "- **Palette overrides.** A request can replace an animated palette with " +
             `${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours via ` +
             '`effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the ' +
@@ -429,7 +446,7 @@ function buildOverrideSection() {
         "{",
         '  "device_overrides": {',
         '    "Kitchen Table 01": {',
-        '      "preferred_substitutions": {"halloween": "fireplace"},',
+        '      "preferred_substitutions": {"sunset": "fireplace"},',
         '      "palette_selection": {"strategy": "first"}',
         "    }",
         "  },",
@@ -671,7 +688,54 @@ function buildWorkedExample() {
     ].join("\n");
 }
 
+/** A numbered walkthrough of one animated effect's commands, with values taken from the source. */
+function buildCycleWalkthrough() {
+    const name = ANIMATED_EFFECT_NAMES[0];
+    const definition = EFFECT_DEFINITIONS[name];
+    const first = definition.palette[0];
+    const second = definition.palette[1] ?? definition.palette[0];
+    const brightness = percentToBrightness(definition.defaultBrightnessPct);
+    const asColor = (rgb) => ({r: rgb[0], g: rgb[1], b: rgb[2]});
+    const firstCommand = code(JSON.stringify({state: "ON", color: asColor(first), brightness}));
+    const nextCommand = code(
+        JSON.stringify({state: "ON", color: asColor(second), transition: 22, brightness}),
+    );
+
+    return [
+        "## What an animated effect sends",
+        "",
+        `${code(name)} is animated, so it is the one case where a request keeps sending commands ` +
+            "after the first one. With the default configuration:",
+        "",
+        `1. **The first command** is an ordinary plan: the colour ` +
+            "`palette_selection.strategy` chose (the first entry, " +
+            `${code(toHex(first))}, in this example), at the effect's default brightness. ` +
+            firstCommand,
+        `2. **A dwell timer is armed** for a random ` +
+            `${EFFECT_CYCLE_TIMING.MIN_DWELL_MS / 60000}\u2013` +
+            `${EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 60000} minutes. Nothing is sent while it waits, ` +
+            "and the timer is `unref`'d so a pending step never holds Zigbee2MQTT open.",
+        "3. **When it fires, the next colour is chosen** from the palette: `random` (the default) " +
+            "picks any colour other than the one showing, so a two-colour palette alternates, while " +
+            "`sequence` walks the palette in order and wraps around.",
+        `4. **That step is one command**: the new colour, the same brightness, and a fade ` +
+            `(here ${code(toHex(second))} fading in at 22 s, one value out of the random ` +
+            `${EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS}\u2013` +
+            `${EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS} s range). ${nextCommand} A bulb with no ` +
+            "level control has nothing to fade, so it receives the colour with no `transition` " +
+            "property at all.",
+        "5. **The next dwell is armed**, so the bulb keeps fading between palette colours. On a " +
+            "bulb running a native effect, every step also re-sends `effect`, so the hardware effect " +
+            "keeps running and only its tint changes. `effect_speed` scales the dwell and the fade " +
+            `alike (${EFFECT_SPEED_LIMITS.MIN} is a quarter speed, ${EFFECT_SPEED_LIMITS.MAX} four ` +
+            "times faster), and any new request, manual control, off or offline report, removal or " +
+            "stop cancels the cycle.",
+        "",
+    ].join("\n");
+}
+
 function buildMarkdown(definitions, deviceProfiles) {
+    const tierExamples = buildTierExamples(deviceProfiles.profiles);
     return [
         "# Universal effect mapping",
         "",
@@ -690,12 +754,13 @@ function buildMarkdown(definitions, deviceProfiles) {
         "Every bulb is resolved on its own, so a mixed group can render one request differently per " +
             "bulb. The tiers are tried in this order, and the first one the bulb can render wins:",
         "",
-        buildTierTable(),
+        buildTierTable(tierExamples),
         "",
         buildNotes(),
         "",
         buildOverrideSection(),
         buildWorkedExample(),
+        buildCycleWalkthrough(),
         buildDeviceSection(deviceProfiles),
         "## Effects at a glance",
         "",
