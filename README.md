@@ -18,7 +18,14 @@ See [docs/z2m-api-investigation.md](./docs/z2m-api-investigation.md) for the ful
 
 ## Build & Installation
 
-### Build
+### Install from a release
+
+Every version tag (`v*.*.*`) publishes the prebuilt bundle, so you can install the extension without cloning or building:
+
+1. Download `universal-light-effects.mjs` from the [latest release](../../releases/latest).
+2. Continue with [Install into Zigbee2MQTT](#install-into-zigbee2mqtt) below.
+
+### Build from source
 
 ```bash
 npm install
