@@ -10,14 +10,14 @@ Every swatch is rendered from the palette the extension ships, and every tier de
 
 Every bulb is resolved on its own, so a mixed group can render one request differently per bulb. The tiers are tried in this order, and the first one the bulb can render wins:
 
-| # | Tier | What the bulb receives |
-| --- | --- | --- |
-| 1 | `native` | The bulb advertises an effect with the same name, so it runs its own hardware effect. An animated effect also receives a palette colour and the effect's default brightness. |
-| 2 | `native_substitution` | A native effect from the effect's substitution list runs instead of the requested one, tinted with a palette colour where the bulb allows it. |
-| 3 | `static_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. |
-| 4 | `tunable_white` | The bulb receives the effect's fallback colour temperature, with its fallback brightness. |
-| 5 | `brightness_only` | The bulb simply turns on at the effect's fallback brightness. |
-| 6 | `on_off` | The bulb only supports on/off, so the effect becomes a plain “on”. |
+| # | Tier | What the bulb receives | Example bulb |
+| --- | --- | --- | --- |
+| 1 | `native` | The bulb advertises an effect with the same name, so it runs its own hardware effect. An animated effect also receives a palette colour and the effect's default brightness. | ChromaSync Hue or Hue colour, running an effect it advertises |
+| 2 | `native_substitution` | A native effect from the effect's substitution list runs instead of the requested one, tinted with a palette colour where the bulb allows it. | Hue asked for `christmas`, which it lacks, so it runs native `sparkle` |
+| 3 | `static_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. | IKEA TRADFRI GU10 CWS 380 lm, or a Third Reality nightlight |
+| 4 | `tunable_white` | The bulb receives the effect's fallback colour temperature, with its fallback brightness. | a colour-temperature bulb with no colour channel |
+| 5 | `brightness_only` | The bulb simply turns on at the effect's fallback brightness. | a dimmable bulb with no colour or white control |
+| 6 | `on_off` | The bulb only supports on/off, so the effect becomes a plain “on”. | a bulb that can only switch |
 
 - **User parameters win.** A colour (`color`, `rgb_color`, `xy_color`, `hs_color` or a hex string), `color_temp`/`color_temp_kelvin`, `brightness`/`brightness_pct` and `transition` on the request override the effect defaults, and an explicit colour replaces the palette.
 - **Static colour selection.** Without a user colour the effect's palette supplies the colour: `palette_selection.strategy` picks `random` (the default) or `first`. The palette is a set of candidate colours, not a cycle; only the animated effects change colour over time.
@@ -63,16 +63,18 @@ Groups accept the palette selection keys under `group_overrides.<group friendly 
 
 ## A worked example
 
-`fireplace` requested on four bulbs, with the default configuration and nothing else in the request. Each command is the payload the resolver actually produces for that bulb, with the palette pinned to its first colour so the example is reproducible:
+`fireplace` requested on six bulbs, one per tier, with the default configuration and nothing else in the request. Each command is the payload the resolver actually produces for that bulb, with the palette pinned to its first colour so the example is reproducible:
 
 | Bulb | Tier | Published command |
 | --- | --- | --- |
+| Bulb with the native effect | `native` | `{"state":"ON","effect":"fireplace"}` |
+| Bulb with a native substitute | `native_substitution` | `{"state":"ON","effect":"candle","color":{"r":255,"g":72,"b":12},"brightness":165}` |
 | RGB colour bulb | `static_rgb` | `{"state":"ON","color":{"r":255,"g":72,"b":12},"brightness":165}` |
 | Tunable-white bulb | `tunable_white` | `{"state":"ON","color_temp":500,"brightness":140}` |
 | Dimmable bulb | `brightness_only` | `{"state":"ON","brightness":140}` |
 | On/off switch | `on_off` | `{"state":"ON"}` |
 
-The RGB bulb receives the effect's first palette colour, `#ff480c`, at 65% brightness. The tunable-white bulb cannot show a colour, so it receives the effect's fallback white point, 2000 K (500 mireds, inside this bulb's 153–500 range), at the fallback brightness of 55%. The dimmer receives only that brightness, and the switch only turns on. A bulb that advertises `fireplace` itself stops a tier earlier: it runs its own hardware effect and, where the effect accepts one, wears the palette colour as its tint.
+The first two rows are what your Hue bulbs do: they advertise most effects themselves, and for one they lack they run a native substitute with the palette colour as its tint. The RGB row is what the IKEA TRADFRI GU10 CWS 380 lm and the nightlights get, because neither has effect support we could confirm; it receives the effect's first palette colour, `#ff480c`, at 65% brightness. A bulb with no colour channel receives the effect's fallback white point instead, 2000 K (500 mireds, inside this bulb's 153–500 range), at the fallback brightness of 55%; the dimmer below it receives only that brightness, and the switch only turns on.
 
 ## How it renders on real bulbs
 

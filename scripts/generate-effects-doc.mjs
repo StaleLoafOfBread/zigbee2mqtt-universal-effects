@@ -60,6 +60,16 @@ const BUNDLE_EXPORTS = [
     "kelvinToMireds",
 ];
 
+/** A concrete bulb per tier, so the table names hardware instead of only abstractions. */
+const STRATEGY_EXAMPLES = {
+    native: "ChromaSync Hue or Hue colour, running an effect it advertises",
+    native_substitution: "Hue asked for `christmas`, which it lacks, so it runs native `sparkle`",
+    static_rgb: "IKEA TRADFRI GU10 CWS 380 lm, or a Third Reality nightlight",
+    tunable_white: "a colour-temperature bulb with no colour channel",
+    brightness_only: "a dimmable bulb with no colour or white control",
+    on_off: "a bulb that can only switch",
+};
+
 const code = (value) => "`" + value + "`";
 
 async function loadBundle() {
@@ -246,13 +256,18 @@ function nativeTint(definition) {
 function buildTierTable() {
     const rows = RENDERING_STRATEGIES.map((strategy, index) => {
         const summary = STRATEGY_SUMMARIES[strategy];
-        if (summary === undefined) {
+        const example = STRATEGY_EXAMPLES[strategy];
+        if (summary === undefined || example === undefined) {
             throw new Error(`No documentation for rendering strategy '${strategy}'.`);
         }
-        return `| ${index + 1} | ${code(strategy)} | ${summary} |`;
+        return `| ${index + 1} | ${code(strategy)} | ${summary} | ${example} |`;
     });
 
-    return ["| # | Tier | What the bulb receives |", "| --- | --- | --- |", ...rows].join("\n");
+    return [
+        "| # | Tier | What the bulb receives | Example bulb |",
+        "| --- | --- | --- | --- |",
+        ...rows,
+    ].join("\n");
 }
 
 function buildNotes() {
@@ -515,6 +530,32 @@ const WORKED_EXAMPLE_EFFECT = "fireplace";
 
 const WORKED_EXAMPLE_BULBS = [
     {
+        label: "Bulb with the native effect",
+        capabilities: {
+            supportsColor: true,
+            supportsColorXY: true,
+            supportsBrightness: true,
+            supportsColorTemp: true,
+            supportedColorModes: ["xy", "color_temp"],
+            advertisedEffects: ["fireplace"],
+            supportedNativeEffects: ["fireplace"],
+            colorModifiableEffects: ["fireplace"],
+        },
+    },
+    {
+        label: "Bulb with a native substitute",
+        capabilities: {
+            supportsColor: true,
+            supportsColorXY: true,
+            supportsBrightness: true,
+            supportsColorTemp: true,
+            supportedColorModes: ["xy", "color_temp"],
+            advertisedEffects: ["candle"],
+            supportedNativeEffects: ["candle"],
+            colorModifiableEffects: ["candle"],
+        },
+    },
+    {
         label: "RGB colour bulb",
         capabilities: {
             supportsColor: true,
@@ -608,23 +649,24 @@ function buildWorkedExample() {
     return [
         "## A worked example",
         "",
-        `${code(WORKED_EXAMPLE_EFFECT)} requested on four bulbs, with the default configuration and ` +
-            "nothing else in the request. Each command is the payload the resolver actually produces " +
-            "for that bulb, with the palette pinned to its first colour so the example is reproducible:",
+        `${code(WORKED_EXAMPLE_EFFECT)} requested on six bulbs, one per tier, with the default ` +
+            "configuration and nothing else in the request. Each command is the payload the resolver " +
+            "actually produces for that bulb, with the palette pinned to its first colour so the " +
+            "example is reproducible:",
         "",
         "| Bulb | Tier | Published command |",
         "| --- | --- | --- |",
         ...rows,
         "",
-        `The RGB bulb receives the effect's first palette colour, ${code(toHex(definition.palette[0]))}, ` +
-            `at ${definition.defaultBrightnessPct}% brightness. The tunable-white bulb cannot show a ` +
-            "colour, so it receives the effect's fallback white point, " +
+        "The first two rows are what your Hue bulbs do: they advertise most effects themselves, and " +
+            "for one they lack they run a native substitute with the palette colour as its tint. The " +
+            "RGB row is what the IKEA TRADFRI GU10 CWS 380 lm and the nightlights get, because neither " +
+            `has effect support we could confirm; it receives the effect's first palette colour, ` +
+            `${code(toHex(definition.palette[0]))}, at ${definition.defaultBrightnessPct}% brightness. ` +
+            "A bulb with no colour channel receives the effect's fallback white point instead, " +
             `${definition.fallbackColorTempKelvin} K (${whiteFallbackText}), at the fallback ` +
-            `brightness of ${definition.fallbackColorTempBrightnessPct}%. The dimmer ` +
-            "receives only that brightness, " +
-            "and the switch only turns on. A bulb that advertises " +
-            `${code(WORKED_EXAMPLE_EFFECT)} itself stops a tier earlier: it runs its own hardware ` +
-            "effect and, where the effect accepts one, wears the palette colour as its tint.",
+            `brightness of ${definition.fallbackColorTempBrightnessPct}%; the dimmer below it receives ` +
+            "only that brightness, and the switch only turns on.",
         "",
     ].join("\n");
 }
