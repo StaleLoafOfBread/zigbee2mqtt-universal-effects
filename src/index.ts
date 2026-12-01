@@ -12,11 +12,6 @@ export * from "./types/state.js";
 export * from "./types/z2m.js";
 
 export {DEFAULT_CONFIG} from "./config/defaults.js";
-export {
-    DEVICE_OVERRIDE_SETTINGS,
-    GROUP_OVERRIDE_SETTINGS,
-    type ConfigSettingDoc,
-} from "./config/override-settings.js";
 export {loadConfig, validateConfig} from "./config/validation.js";
 
 export {EFFECT_PALETTES} from "./effects/palettes.js";

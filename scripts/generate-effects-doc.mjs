@@ -54,8 +54,6 @@ const BUNDLE_EXPORTS = [
     "EFFECT_CYCLE_TIMING",
     "ZIGBEE_LIMITS",
     "DEFAULT_CONFIG",
-    "DEVICE_OVERRIDE_SETTINGS",
-    "GROUP_OVERRIDE_SETTINGS",
     "resolveEffectForDevice",
     "isAnimatedEffect",
     "percentToBrightness",
@@ -83,6 +81,30 @@ async function loadBundle() {
     return bundle;
 }
 
+const OVERRIDE_SETTINGS_PATH = path.join(PROJECT_ROOT, "dist", "config", "override-settings.js");
+
+/**
+ * The override descriptor is documentation-only, so it is deliberately not exported from
+ * `src/index.ts` and therefore absent from the installed bundle; read its compiled module instead.
+ */
+async function loadOverrideSettings() {
+    let settings;
+    try {
+        settings = await import(pathToFileURL(OVERRIDE_SETTINGS_PATH).href);
+    } catch (error) {
+        throw new Error(
+            "Unable to load dist/config/override-settings.js; run `npm run docs:effects`, which " +
+                "builds it first.\n" +
+                (error instanceof Error ? error.message : String(error)),
+        );
+    }
+
+    if (settings.DEVICE_OVERRIDE_SETTINGS === undefined || settings.GROUP_OVERRIDE_SETTINGS === undefined) {
+        throw new Error("dist/config/override-settings.js no longer exports the override descriptors.");
+    }
+    return settings;
+}
+
 const {
     EFFECT_DEFINITIONS,
     UNIVERSAL_EFFECTS,
@@ -95,13 +117,13 @@ const {
     EFFECT_CYCLE_TIMING,
     ZIGBEE_LIMITS,
     DEFAULT_CONFIG,
-    DEVICE_OVERRIDE_SETTINGS,
-    GROUP_OVERRIDE_SETTINGS,
     resolveEffectForDevice,
     isAnimatedEffect,
     percentToBrightness,
     kelvinToMireds,
 } = await loadBundle();
+
+const {DEVICE_OVERRIDE_SETTINGS, GROUP_OVERRIDE_SETTINGS} = await loadOverrideSettings();
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
