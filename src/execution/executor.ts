@@ -86,11 +86,10 @@ export class EffectExecutor {
 
     /**
      * Returns cached capabilities for a device, discovering them at most once per device until
-     * exposes, identity, or group membership change. Config is immutable for the executor's lifetime.
+     * exposes, identity, or group membership change, or until the entry is older than
+     * `CAPABILITY_CACHE_TTL_MS`. Config is immutable for the executor's lifetime.
      *
-     * Lifecycle events drive invalidation, but not every Zigbee2MQTT build emits them, so an entry
-     * is also rediscovered once it is older than `CAPABILITY_CACHE_TTL_MS`. The age is compared on
-     * read to keep `src/` free of timers.
+     * Lifecycle events are the fast path; the TTL covers Zigbee2MQTT builds that never emit them.
      */
     private getCapabilities(device: Z2MDevice, groups: readonly Z2MGroup[], now: number): DeviceCapabilities {
         const cached = this.capabilityCache.get(device.ieeeAddr);

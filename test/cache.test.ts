@@ -37,6 +37,14 @@ function trackExposes(device: Z2MDevice, initial: readonly Z2MExpose[]): Exposes
     };
 }
 
+/** Frozen start for the TTL tests; advance it with `vi.setSystemTime(Date.now() + ...)`. */
+const FROZEN_CLOCK_START_MS = Date.parse("2026-01-01T00:00:00.000Z");
+
+function freezeClock(): void {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_CLOCK_START_MS);
+}
+
 function createExtension(runtime: MockRuntime): UniversalLightEffectsExtension {
     return new UniversalLightEffectsExtension(
         runtime.zigbee,
@@ -300,8 +308,7 @@ describe("Capability Discovery Cache", () => {
     });
 
     it("rediscovers capabilities once the TTL expires when no lifecycle event is emitted", async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+        freezeClock();
 
         const hue = createNewHueBulb("0x01", "Hue A");
         const advertised = hue.exposes();
@@ -328,8 +335,7 @@ describe("Capability Discovery Cache", () => {
     });
 
     it("keeps reusing capabilities until the TTL has elapsed", async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+        freezeClock();
 
         const hue = createNewHueBulb("0x01", "Hue A");
         const tracker = trackExposes(hue, hue.exposes());
@@ -348,8 +354,7 @@ describe("Capability Discovery Cache", () => {
     });
 
     it("applies a name-keyed override after an undetected rename once the TTL expires", async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+        freezeClock();
 
         const hue = createNewHueBulb("0x01", "Old Name");
         const tracker = trackExposes(hue, hue.exposes());
