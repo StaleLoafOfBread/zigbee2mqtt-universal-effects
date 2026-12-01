@@ -1,6 +1,6 @@
 import {getUserDeviceOverride} from "../capabilities/overrides.js";
 import {LIGHT_STATES} from "../constants/index.js";
-import {getEffectDefinition} from "../effects/definitions.js";
+import {getEffectDefinition, isAnimatedEffect} from "../effects/definitions.js";
 import type {DeviceCapabilities} from "../types/capabilities.js";
 import type {UniversalEffectsConfig} from "../types/config.js";
 import type {
@@ -9,6 +9,7 @@ import type {
     NormalizedColor,
     PaletteSelectionStrategy,
     RenderingStrategy,
+    RgbTuple,
     UniversalEffectName,
 } from "../types/effects.js";
 import type {PhysicalCommandPayload, ResolutionExplanation, ResolutionStep, ResolvedEffectPlan} from "../types/execution.js";
@@ -41,6 +42,16 @@ export interface ResolveEffectSuccess {
 }
 
 export type ResolveEffectOutcome = ResolveEffectSuccess | ResolveEffectFailure;
+
+/**
+ * The palette a request renders with: an animated effect uses the `effect_color` supplied with the
+ * request when there is one, and its own palette otherwise.
+ */
+function resolveRequestPalette(effectDef: EffectDefinition, request: EffectRequestParameters): readonly RgbTuple[] {
+    return isAnimatedEffect(effectDef.name) && request.effectColor !== undefined
+        ? request.effectColor
+        : effectDef.palette;
+}
 
 function resolveEffectivePaletteStrategy(
     capabilities: DeviceCapabilities,
@@ -104,9 +115,19 @@ function tryResolveNative(
     effectDef: EffectDefinition,
     request: EffectRequestParameters,
     capabilities: DeviceCapabilities,
-    endpointName?: string,
+    options: ResolveEffectOptions,
 ): ResolvedEffectPlan | undefined {
     if (!capabilities.supportedNativeEffects.includes(effectDef.name)) {
+        return undefined;
+    }
+
+    const animated = isAnimatedEffect(effectDef.name);
+    const canAcceptColor =
+        capabilities.supportsColor && capabilities.colorModifiableEffects.includes(effectDef.name);
+
+    // An animated palette needs a colour to fade between, so a native effect that cannot be tinted
+    // cannot carry it; fall through to a colour-modifiable substitute or a static colour.
+    if (animated && !canAcceptColor) {
         return undefined;
     }
 
@@ -121,14 +142,25 @@ function tryResolveNative(
     let selectedColorTempMireds: number | undefined;
 
     if (request.color !== undefined) {
-        const canAcceptColor =
-            capabilities.supportsColor && capabilities.colorModifiableEffects.includes(effectDef.name);
         if (canAcceptColor) {
             payload.color = colorToPayloadValue(request.color);
             selectedColor = request.color;
             userColorTookPrecedence = true;
         } else if (!capabilities.supportsColor) {
             unsupportedUserColor = true;
+        }
+    } else if (animated) {
+        // A palette colour takes precedence over a colour temperature: the cycle needs a colour to
+        // fade between, not a white point.
+        const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
+        selectedColor =
+            options.preselectedPaletteColor ??
+            selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
+        payload.color = colorToPayloadValue(selectedColor);
+        // The effect's default brightness applies to a native tint too, so `prism` starts at its
+        // pure hues at 100% and an explicit `brightness`/`brightness_pct` still wins.
+        if (capabilities.supportsBrightness) {
+            payload.brightness = request.brightness ?? percentToBrightness(effectDef.defaultBrightnessPct);
         }
     } else if (request.colorTempMireds !== undefined && capabilities.supportsColorTemp) {
         selectedColorTempMireds = clampMireds(request.colorTempMireds, capabilities.colorTempRange);
@@ -137,10 +169,16 @@ function tryResolveNative(
 
     attachCommonUserParameters(payload, request, capabilities);
 
+    // Hue's native `effect_speed` takes the same 0-1 scale as our setting, so a Hue effect keeps
+    // its own animation in step with the palette cycle. It is only sent when explicitly requested.
+    if (animated && request.effectSpeed !== undefined) {
+        payload.effect_speed = request.effectSpeed;
+    }
+
     return {
         deviceId: capabilities.deviceId,
         friendlyName: capabilities.friendlyName,
-        endpointName,
+        endpointName: options.endpointName,
         requestedEffect: effectDef.name,
         renderingStrategy: "native",
         physicalEffect: effectDef.name,
@@ -207,7 +245,7 @@ function tryResolveNativeSubstitution(
             const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
             selectedColor =
                 options.preselectedPaletteColor ??
-                selectPaletteColor(effectDef.palette, paletteStrategy, options.randomFn);
+                selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
             payload.color = colorToPayloadValue(selectedColor);
         }
 
@@ -216,6 +254,10 @@ function tryResolveNativeSubstitution(
         }
 
         attachCommonUserParameters(payload, request, capabilities);
+
+        if (isAnimatedEffect(effectDef.name) && request.effectSpeed !== undefined) {
+            payload.effect_speed = request.effectSpeed;
+        }
 
         return {
             deviceId: capabilities.deviceId,
@@ -267,7 +309,7 @@ function tryResolveStaticRgb(
         const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
         selectedColor =
             options.preselectedPaletteColor ??
-            selectPaletteColor(effectDef.palette, paletteStrategy, options.randomFn);
+            selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
         payload.color = colorToPayloadValue(selectedColor);
     }
 
@@ -426,7 +468,7 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
     {
         strategy: "native",
         resolve: (effectDef, request, capabilities, options) =>
-            tryResolveNative(effectDef, request, capabilities, options.endpointName),
+            tryResolveNative(effectDef, request, capabilities, options),
         describeRejection: (capabilities) =>
             capabilities.advertisedEffects.length === 0
                 ? "The device exposes no native effect list."
@@ -486,6 +528,11 @@ export function resolveEffectForDevice(
     const effectDef = getEffectDefinition(request.effect);
     if (!effectDef) {
         const reason = `Unsupported universal effect '${request.effect}'.`;
+        return {ok: false, reason, explanation: {steps: [], reason}};
+    }
+
+    if (request.effectSettingsError !== undefined) {
+        const reason = request.effectSettingsError;
         return {ok: false, reason, explanation: {steps: [], reason}};
     }
 

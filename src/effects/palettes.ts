@@ -156,7 +156,7 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
             [220, 30, 30],
             [0, 140, 60],
         ],
-        defaultBrightnessPct: 70,
+        defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
         fallbackColorTempBrightnessPct: 60,
     },
@@ -166,7 +166,7 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
             [150, 40, 210],
             [255, 120, 20],
         ],
-        defaultBrightnessPct: 70,
+        defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
         fallbackColorTempBrightnessPct: 60,
     },
@@ -176,8 +176,30 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
             [255, 255, 255],
             [25, 60, 200],
         ],
-        defaultBrightnessPct: 75,
+        defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 4000,
         fallbackColorTempBrightnessPct: 65,
+    },
+    prism: {
+        // The complete pure hue wheel: all twelve fully saturated hues at full value, 30° apart, so
+        // every channel is 0, 128, or 255. This is the default palette for `prism` requests that do
+        // not supply their own `effect_color`.
+        colors: [
+            [255, 0, 0], // red
+            [255, 128, 0], // orange
+            [255, 255, 0], // yellow
+            [128, 255, 0], // chartreuse
+            [0, 255, 0], // green
+            [0, 255, 128], // spring green
+            [0, 255, 255], // cyan
+            [0, 128, 255], // azure
+            [0, 0, 255], // blue
+            [128, 0, 255], // violet
+            [255, 0, 255], // magenta
+            [255, 0, 128], // rose
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3000,
+        fallbackColorTempBrightnessPct: 75,
     },
 };

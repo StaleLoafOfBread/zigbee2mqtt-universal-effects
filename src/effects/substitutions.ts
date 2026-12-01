@@ -77,4 +77,34 @@ export const PREFERRED_SUBSTITUTIONS: Readonly<
             requiresColorModification: false,
         },
     ],
+    // Animated palettes keep a native motion effect running and let the extension supply the colour,
+    // so every substitute must accept a static tint.
+    christmas: [
+        {
+            substitute: "sparkle",
+            description: "Twinkling native sparkle tinted with the Christmas palette",
+            requiresColorModification: true,
+        },
+    ],
+    halloween: [
+        {
+            substitute: "fireplace",
+            description: "Flickering native embers tinted with the Halloween palette",
+            requiresColorModification: true,
+        },
+    ],
+    patriotic: [
+        {
+            substitute: "sparkle",
+            description: "Twinkling native sparkle tinted with the patriotic palette",
+            requiresColorModification: true,
+        },
+    ],
+    prism: [
+        {
+            substitute: "opal",
+            description: "Iridescent native shimmer tinted with the requested palette",
+            requiresColorModification: true,
+        },
+    ],
 };

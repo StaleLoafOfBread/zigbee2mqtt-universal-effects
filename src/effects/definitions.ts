@@ -26,6 +26,7 @@ const EFFECT_DESCRIPTIONS: Readonly<Record<UniversalEffectName, string>> = {
     christmas: "Each bulb alternates between red and green on its own random schedule",
     halloween: "Each bulb cycles between slime green, purple, and orange",
     patriotic: "Each bulb cycles between red, white, and blue",
+    prism: "Each bulb cycles through pure, fully saturated hues, or any palette supplied with the request",
 };
 
 function buildEffectDefinitions(): Readonly<Record<UniversalEffectName, EffectDefinition>> {

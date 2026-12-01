@@ -1,5 +1,4 @@
 import {EventEmitter} from "node:events";
-import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
 import UniversalLightEffectsExtension from "../src/index.js";
 import type {PartialUniversalEffectsConfig} from "../src/types/config.js";
 import type {CommandTransport, PhysicalCommandPayload} from "../src/types/execution.js";
@@ -26,6 +25,29 @@ import type {
     Z2MStateChangeEvent,
     Z2MZigbee,
 } from "../src/types/z2m.js";
+
+/**
+ * Effects a Philips Hue bulb really advertises in Zigbee2MQTT. The extension's animated palette
+ * names are software-defined, so they are deliberately absent: no bulb implements them natively.
+ */
+export const HUE_NATIVE_EFFECTS = [
+    "blink",
+    "breathe",
+    "okay",
+    "colorloop",
+    "candle",
+    "fireplace",
+    "prism",
+    "sparkle",
+    "opal",
+    "glisten",
+    "cosmos",
+    "underwater",
+    "sunbeam",
+    "enchant",
+    "sunset",
+    "sunrise",
+] as const;
 
 export interface MockDeviceSpec {
     readonly ieeeAddr: string;
@@ -93,7 +115,7 @@ export function createNewHueBulb(
                 type: "enum",
                 name: "effect",
                 property: "effect",
-                values: [...UNIVERSAL_EFFECTS],
+                values: [...HUE_NATIVE_EFFECTS],
             },
         ],
     });
@@ -125,7 +147,7 @@ export function createLegacyHueBulb(
                 type: "enum",
                 name: "effect",
                 property: "effect",
-                values: [...UNIVERSAL_EFFECTS],
+                values: [...HUE_NATIVE_EFFECTS],
             },
         ],
     });

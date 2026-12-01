@@ -10,10 +10,14 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
   internal: they are not re-exported from `src/index.ts`.
 - **No timers, except the animated palette cycle.** `setTimeout`/`setInterval` are allowed in exactly
   one module, `src/execution/palette-cycle.ts`, which drives the animated effects listed in
-  `ANIMATED_EFFECT_NAMES` (`christmas`, `halloween`, `patriotic`): one self-rescheduling timer per
+  `ANIMATED_EFFECT_NAMES` (`christmas`, `halloween`, `patriotic`, and `prism`, whose palette, speed,
+  and colour mode can come from the request): one self-rescheduling timer per
   device, `unref`'d, never throwing out of its callback, and cancelled on any new request, manual
-  control, off/offline, removal, and `stop()`. Every other effect is a single static command: no
-  software animation (flicker, brightness oscillation) is added for them. Time windows elsewhere are
+  control, off/offline,   removal, and `stop()`. Animated plans may keep a colour-modifiable native effect (`prism`,
+  `sparkle`, `fireplace`, `opal`, or a substitution) running and only change its tint, so they can
+  render as `native` or `native_substitution`, not just `static_rgb`; the cycle payload starts from
+  the plan payload so the native effect survives every step. Every other effect is a single static
+  command: no software animation (flicker, brightness oscillation) is added for them. Time windows elsewhere are
   evaluated by comparing timestamps, e.g. the echo-confirmation grace period in
   `src/state/normalization.ts`, never by scheduling a callback. `test/extension.test.ts` asserts no
   other source file contains a timer.

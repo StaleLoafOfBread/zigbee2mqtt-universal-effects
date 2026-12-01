@@ -58,6 +58,85 @@ describe("Effect Resolution Priority (§14.2)", () => {
         }
     });
 
+    it("Tier 1: tints a current Hue bulb's native prism effect with the palette", () => {
+        const hue = createNewHueBulb();
+        const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
+        const res = resolveEffectForDevice(parseEffectRequest({effect: "prism"})!, caps, {
+            config: firstStrategyConfig,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("native");
+        expect(res.plan.physicalEffect).toBe("prism");
+        expect(res.plan.payload).toEqual({
+            state: "ON",
+            effect: "prism",
+            color: {r: 255, g: 0, b: 0},
+            brightness: 254,
+        });
+    });
+
+    it("Tier 2: gives a legacy Hue bulb a colour-modifiable native effect for every animated palette", () => {
+        const legacyHue = createLegacyHueBulb();
+        const caps = discoverDeviceCapabilities(legacyHue, firstStrategyConfig);
+
+        const expectedPairs: ReadonlyArray<readonly [string, string]> = [
+            ["christmas", "sparkle"],
+            ["halloween", "fireplace"],
+            ["patriotic", "sparkle"],
+            ["prism", "opal"],
+        ];
+
+        for (const [requested, expectedPhysical] of expectedPairs) {
+            const res = resolveEffectForDevice(parseEffectRequest({effect: requested})!, caps, {
+                config: firstStrategyConfig,
+            });
+
+            expect(res.ok).toBe(true);
+            if (!res.ok) continue;
+            expect(res.plan.renderingStrategy).toBe("native_substitution");
+            expect(res.plan.physicalEffect).toBe(expectedPhysical);
+            expect(res.plan.payload.effect).toBe(expectedPhysical);
+            expect(res.plan.payload.color).toBeDefined();
+        }
+    });
+
+    it("Tier 2: substitutes a native motion effect on current Hue bulbs too", () => {
+        const hue = createNewHueBulb();
+        const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
+
+        for (const [requested, expectedPhysical] of [
+            ["christmas", "sparkle"],
+            ["halloween", "fireplace"],
+            ["patriotic", "sparkle"],
+        ] as const) {
+            const res = resolveEffectForDevice(parseEffectRequest({effect: requested})!, caps, {
+                config: firstStrategyConfig,
+            });
+
+            expect(res.ok).toBe(true);
+            if (!res.ok) continue;
+            expect(res.plan.renderingStrategy).toBe("native_substitution");
+            expect(res.plan.physicalEffect).toBe(expectedPhysical);
+        }
+    });
+
+    it("tints a native Hue effect with the colours supplied in effect_color", () => {
+        const hue = createNewHueBulb();
+        const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
+        const res = resolveEffectForDevice(
+            parseEffectRequest({effect: "prism", effect_color: ["#00ff00", "#0000ff"]})!,
+            caps,
+            {config: firstStrategyConfig},
+        );
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("native");
+        expect(res.plan.payload.color).toEqual({r: 0, g: 255, b: 0});
+    });
+
     it("Tier 3: falls back to static RGB and default brightness when no native effect applies", () => {
         const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
         const caps = discoverDeviceCapabilities(ikea, firstStrategyConfig);

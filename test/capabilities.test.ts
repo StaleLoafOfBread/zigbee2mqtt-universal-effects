@@ -1,7 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
-import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
 import {
     createBrightnessOnlyBulb,
     createIkeaRgbBulb,
@@ -12,10 +11,11 @@ import {
     createNonLightDevice,
     createOnOffLight,
     createTunableWhiteBulb,
+    HUE_NATIVE_EFFECTS,
 } from "./fixtures.js";
 
 describe("Dynamic Device Capability Discovery (§14.1)", () => {
-    it("discovers a device supporting all universal native effects", () => {
+    it("discovers a Philips Hue bulb's real native effects and its colour-modifiable subset", () => {
         const bulb = createNewHueBulb();
         const caps = discoverDeviceCapabilities(bulb, DEFAULT_CONFIG);
 
@@ -26,8 +26,23 @@ describe("Dynamic Device Capability Discovery (§14.1)", () => {
         expect(caps.supportsColorTemp).toBe(true);
         expect(caps.supportsBrightness).toBe(true);
         expect(caps.colorTempRange).toEqual({minMireds: 153, maxMireds: 500});
-        expect(caps.advertisedEffects).toEqual([...UNIVERSAL_EFFECTS]);
-        expect(caps.supportedNativeEffects).toEqual([...UNIVERSAL_EFFECTS]);
+        expect(caps.advertisedEffects).toEqual([...HUE_NATIVE_EFFECTS]);
+        expect(caps.supportedNativeEffects).toEqual([...HUE_NATIVE_EFFECTS]);
+        // Only effects that accept a static colour alongside them can carry an animated palette.
+        expect(caps.colorModifiableEffects).toEqual([
+            "candle",
+            "fireplace",
+            "prism",
+            "sparkle",
+            "opal",
+            "glisten",
+            "cosmos",
+            "underwater",
+            "sunbeam",
+            "enchant",
+            "sunset",
+            "sunrise",
+        ]);
         expect(caps.unsupportedNativeEffects).toEqual([]);
         expect(caps.appliedOverrides).toEqual([]);
     });

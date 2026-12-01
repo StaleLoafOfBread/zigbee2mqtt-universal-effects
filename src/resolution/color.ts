@@ -1,6 +1,11 @@
 import {
     COLOR_COMPONENT_COUNTS,
     DIAGNOSTICS_REQUEST_KEY,
+    EFFECT_MODES,
+    EFFECT_MODE_SET,
+    EFFECT_PALETTE_LIMITS,
+    EFFECT_SETTING_KEYS,
+    EFFECT_SPEED_LIMITS,
     LIGHT_PROPERTY,
     NEUTRAL_WHITE_RGB,
     STATE_TOLERANCES,
@@ -8,6 +13,7 @@ import {
 } from "../constants/index.js";
 import type {ColorTempRange} from "../types/capabilities.js";
 import type {
+    EffectMode,
     EffectRequestParameters,
     NormalizedColor,
     PaletteSelectionStrategy,
@@ -15,7 +21,7 @@ import type {
 } from "../types/effects.js";
 import type {PhysicalCommandPayload} from "../types/execution.js";
 import type {KeyValue} from "../types/z2m.js";
-import {isFiniteNumber} from "../utils/guards.js";
+import {isFiniteNumber, isRecord} from "../utils/guards.js";
 
 const HEX_COLOR_REGEX = /^#?[0-9a-f]{6}$/i;
 
@@ -33,6 +39,9 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     LIGHT_PROPERTY.RESTART,
     LIGHT_PROPERTY.STATE,
     DIAGNOSTICS_REQUEST_KEY,
+    EFFECT_SETTING_KEYS.COLOR,
+    EFFECT_SETTING_KEYS.SPEED,
+    EFFECT_SETTING_KEYS.MODE,
 ]);
 
 function clamp(value: number, min: number, max: number): number {
@@ -222,6 +231,107 @@ export function extractUserBrightness(payload: KeyValue): number | undefined {
     return undefined;
 }
 
+interface ParsedEffectSettings {
+    readonly color?: readonly RgbTuple[];
+    readonly speed?: number;
+    readonly mode?: EffectMode;
+    readonly error?: string;
+}
+
+/** Converts one `effect_color` entry: `[r, g, b]`, `{r, g, b}`, or a hex string. */
+function parseEffectColorEntry(value: unknown): RgbTuple | undefined {
+    if (isHexColor(value)) {
+        const hex = value.trim().replace(/^#/, "");
+        return [
+            Number.parseInt(hex.slice(0, 2), 16),
+            Number.parseInt(hex.slice(2, 4), 16),
+            Number.parseInt(hex.slice(4, 6), 16),
+        ];
+    }
+
+    if (Array.isArray(value) && value.length === COLOR_COMPONENT_COUNTS.RGB && value.every(isFiniteNumber)) {
+        return [value[0]!, value[1]!, value[2]!];
+    }
+
+    if (isRecord(value) && isFiniteNumber(value.r) && isFiniteNumber(value.g) && isFiniteNumber(value.b)) {
+        return [value.r, value.g, value.b];
+    }
+
+    return undefined;
+}
+
+/** Parses an `effect_color` value: 2-16 entries, each `[r, g, b]`, `{r, g, b}`, or `#rrggbb`. */
+function parseEffectColor(value: unknown): readonly RgbTuple[] | undefined {
+    if (
+        !Array.isArray(value) ||
+        value.length < EFFECT_PALETTE_LIMITS.MIN_COLORS ||
+        value.length > EFFECT_PALETTE_LIMITS.MAX_COLORS
+    ) {
+        return undefined;
+    }
+
+    const colors: RgbTuple[] = [];
+    for (const entry of value) {
+        const color = parseEffectColorEntry(entry);
+        if (color === undefined) {
+            return undefined;
+        }
+        colors.push(color);
+    }
+    return colors;
+}
+
+function isEffectMode(value: unknown): value is EffectMode {
+    return typeof value === "string" && EFFECT_MODE_SET.has(value);
+}
+
+/**
+ * Extracts the per-request animated palette settings. A malformed setting yields an error instead of
+ * a silent default, so an automation cannot believe it applied a scheme the extension ignored.
+ */
+export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
+    let color: readonly RgbTuple[] | undefined;
+    const rawColor = payload[EFFECT_SETTING_KEYS.COLOR];
+    if (rawColor !== undefined) {
+        color = parseEffectColor(rawColor);
+        if (color === undefined) {
+            return {
+                error:
+                    `'${EFFECT_SETTING_KEYS.COLOR}' must be an array of ` +
+                    `${EFFECT_PALETTE_LIMITS.MIN_COLORS}-${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours, ` +
+                    `each [r, g, b], {r, g, b}, or #rrggbb.`,
+            };
+        }
+    }
+
+    let speed: number | undefined;
+    const rawSpeed = payload[EFFECT_SETTING_KEYS.SPEED];
+    if (rawSpeed !== undefined) {
+        if (!isFiniteNumber(rawSpeed)) {
+            return {
+                error:
+                    `'${EFFECT_SETTING_KEYS.SPEED}' must be a number between ` +
+                    `${EFFECT_SPEED_LIMITS.MIN} (slowest) and ${EFFECT_SPEED_LIMITS.MAX} (fastest); ` +
+                    "values outside that range are clamped.",
+            };
+        }
+        speed = clamp(rawSpeed, EFFECT_SPEED_LIMITS.MIN, EFFECT_SPEED_LIMITS.MAX);
+    }
+
+    let mode: EffectMode | undefined;
+    const rawMode = payload[EFFECT_SETTING_KEYS.MODE];
+    if (rawMode !== undefined) {
+        if (!isEffectMode(rawMode)) {
+            return {
+                error: `'${EFFECT_SETTING_KEYS.MODE}' must be one of ${EFFECT_MODES.join(", ")}.`,
+            };
+        }
+        mode = rawMode;
+    }
+
+    return {color, speed, mode};
+}
+
 /**
  * Parses an incoming effect request payload into normalized parameters while preserving
  * any additional supported passthrough properties.
@@ -240,6 +350,7 @@ export function parseEffectRequest(payload: KeyValue): EffectRequestParameters |
     }
 
     const transition = payload[LIGHT_PROPERTY.TRANSITION];
+    const effectSettings = extractEffectSettings(payload);
 
     return {
         effect: rawEffect.trim(),
@@ -247,6 +358,10 @@ export function parseEffectRequest(payload: KeyValue): EffectRequestParameters |
         colorTempMireds: extractUserColorTempMireds(payload),
         brightness: extractUserBrightness(payload),
         transition: isFiniteNumber(transition) && transition >= 0 ? transition : undefined,
+        effectColor: effectSettings.color,
+        effectSpeed: effectSettings.speed,
+        effectMode: effectSettings.mode,
+        effectSettingsError: effectSettings.error,
         restart: payload[LIGHT_PROPERTY.RESTART] === true,
         passthroughProperties,
     };

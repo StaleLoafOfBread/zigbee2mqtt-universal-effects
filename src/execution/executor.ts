@@ -1,6 +1,11 @@
 import {randomUUID} from "node:crypto";
 import {discoverDeviceCapabilities} from "../capabilities/discovery.js";
-import {CAPABILITY_CACHE_TTL_MS, LIGHT_PROPERTY, LIGHT_STATES} from "../constants/index.js";
+import {
+    ANIMATED_RENDERING_STRATEGY_SET,
+    CAPABILITY_CACHE_TTL_MS,
+    LIGHT_PROPERTY,
+    LIGHT_STATES,
+} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
 import {getEffectDefinition, isAnimatedEffect} from "../effects/definitions.js";
 import {toStandardSetTopic} from "../extension/topic.js";
@@ -275,13 +280,16 @@ export class EffectExecutor {
     }
 
     /**
-     * Registers a per-device palette cycle for every animated plan that actually applied a colour
-     * and whose command succeeded. Bulbs that fell back to tunable white, brightness, or on/off keep
-     * their static result: there is no colour to cycle through.
+     * Registers a per-device palette cycle for every animated plan that carries a colour and whose
+     * command succeeded: a static colour, or a native (or substituted) effect tinted with that
+     * colour. Bulbs that fell back to tunable white, brightness, or on/off keep their static result:
+     * there is no colour to cycle through. The request's `effect_color`, `effect_speed`, and
+     * `effect_mode` settings apply to every animated effect.
      */
     private startEffectCycles(
         plans: readonly ResolvedEffectPlan[],
         results: readonly ExecutionCommandResult[],
+        request: EffectRequestParameters,
         randomFn: () => number,
     ): void {
         const succeededDeviceIds = new Set<string>();
@@ -295,7 +303,10 @@ export class EffectExecutor {
         }
 
         for (const plan of plans) {
-            if (plan.renderingStrategy !== "static_rgb" || !isAnimatedEffect(plan.requestedEffect)) {
+            if (
+                !isAnimatedEffect(plan.requestedEffect) ||
+                !ANIMATED_RENDERING_STRATEGY_SET.has(plan.renderingStrategy)
+            ) {
                 continue;
             }
             if (!succeededDeviceIds.has(plan.deviceId)) {
@@ -307,14 +318,16 @@ export class EffectExecutor {
                 continue;
             }
 
-            this.paletteCycles.start(
-                plan.deviceId,
-                plan.requestedEffect,
-                effectDef.palette,
-                plan.selectedColor,
-                (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
+            this.paletteCycles.start({
+                deviceId: plan.deviceId,
+                effectName: plan.requestedEffect,
+                palette: request.effectColor ?? effectDef.palette,
+                initialColor: plan.selectedColor,
+                mode: request.effectMode,
+                speed: request.effectSpeed,
+                onTick: (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
                 randomFn,
-            );
+            });
         }
     }
 
@@ -434,7 +447,7 @@ export class EffectExecutor {
             results.push(await this.dispatchBatch(batch, now));
         }
 
-        this.startEffectCycles(resolvedPlans, results, options.randomFn ?? Math.random);
+        this.startEffectCycles(resolvedPlans, results, request, options.randomFn ?? Math.random);
 
         const countedCommand = (kind: ExecutionBatch["kind"]): number =>
             results.filter((r) => r.success && !r.batch.skippedByDeduplication && r.batch.kind === kind).length;

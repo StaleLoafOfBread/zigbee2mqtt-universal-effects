@@ -48,7 +48,8 @@ describe("Firmware Compatibility Overrides & Configuration Validation", () => {
         const caps = discoverDeviceCapabilities(bulb, config);
 
         expect(caps.appliedOverrides).toContain("user:Bedroom Lamp");
-        expect(caps.unsupportedNativeEffects).toEqual(["cosmos", "opal"]);
+        expect(caps.unsupportedNativeEffects).toHaveLength(2);
+        expect(caps.unsupportedNativeEffects).toEqual(expect.arrayContaining(["cosmos", "opal"]));
         expect(caps.supportsColor).toBe(false);
     });
 

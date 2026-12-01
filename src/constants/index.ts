@@ -9,16 +9,28 @@
 export const CHRISTMAS_EFFECT_NAME = "christmas";
 export const HALLOWEEN_EFFECT_NAME = "halloween";
 export const PATRIOTIC_EFFECT_NAME = "patriotic";
+/** `prism` cycles a rich, vibrant spectrum by default and any supplied palette on request. */
+export const PRISM_EFFECT_NAME = "prism";
 
 /** The closed set of effects whose palette changes over time. */
 export const ANIMATED_EFFECT_NAMES = [
     CHRISTMAS_EFFECT_NAME,
     HALLOWEEN_EFFECT_NAME,
     PATRIOTIC_EFFECT_NAME,
+    PRISM_EFFECT_NAME,
 ] as const;
 
 /** Derived lookup so the scheduler gate and state normalization share one membership check. */
 export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EFFECT_NAMES);
+
+/**
+ * Rendering strategies whose command carries a colour the palette cycle can fade between: a static
+ * colour, or a native (or substituted) effect tinted with that colour.
+ */
+export const ANIMATED_RENDERING_STRATEGIES = ["native", "native_substitution", "static_rgb"] as const;
+
+/** Derived lookup so the executor has one membership check for schedulable plans. */
+export const ANIMATED_RENDERING_STRATEGY_SET: ReadonlySet<string> = new Set(ANIMATED_RENDERING_STRATEGIES);
 
 export const UNIVERSAL_EFFECTS = [
     "cosmos",
@@ -39,6 +51,7 @@ export const UNIVERSAL_EFFECTS = [
     CHRISTMAS_EFFECT_NAME,
     HALLOWEEN_EFFECT_NAME,
     PATRIOTIC_EFFECT_NAME,
+    PRISM_EFFECT_NAME,
 ] as const;
 
 export const RENDERING_STRATEGIES = [
@@ -93,6 +106,42 @@ export const LIGHT_PROPERTY = {
  * `LIGHT_PROPERTY` or any light command payload.
  */
 export const DIAGNOSTICS_REQUEST_KEY = "diagnostics";
+
+/**
+ * Per-request animated palette settings. Like `diagnostics`, these are extension control keys: they
+ * steer the schedule inside the extension and are never forwarded as light command properties.
+ */
+export const EFFECT_SETTING_KEYS = {
+    COLOR: "effect_color",
+    SPEED: "effect_speed",
+    MODE: "effect_mode",
+} as const;
+
+/** How an animated palette picks its next colour: random (never the current one) or in order. */
+export const EFFECT_MODES = ["random", "sequence"] as const;
+
+/** Derived lookup so request parsing and the scheduler share one membership check. */
+export const EFFECT_MODE_SET: ReadonlySet<string> = new Set(EFFECT_MODES);
+
+/**
+ * `effect_speed` uses the same 0-1 scale as the Hue `effect_speed` input (0 = slowest, 1 = fastest)
+ * and scales both the dwell and the fade. 0.5, the default, keeps the 1-30 minute dwell and the
+ * 15-30 second fade; 0 stretches them to a quarter speed, 1 runs them four times faster.
+ */
+export const EFFECT_SPEED_LIMITS = {
+    MIN: 0,
+    MAX: 1,
+    DEFAULT: 0.5,
+} as const;
+
+/**
+ * A supplied palette needs at least two colours to cycle through, and stays small enough that one
+ * request cannot turn into an unbounded schedule.
+ */
+export const EFFECT_PALETTE_LIMITS = {
+    MIN_COLORS: 2,
+    MAX_COLORS: 16,
+} as const;
 
 export const TOPIC_CONSTANTS = {
     DEFAULT_BASE_TOPIC: "zigbee2mqtt",
