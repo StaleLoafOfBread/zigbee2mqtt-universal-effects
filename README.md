@@ -87,9 +87,55 @@ To see what capability discovery found for a light and why it uses the rendering
 mosquitto_pub -t 'zigbee2mqtt/Living Room Lamp/universal_effect' -m '{"diagnostics": "cosmos"}'
 ```
 
-The extension sends no light commands in response, and publishes its answer to `zigbee2mqtt/<entity>/diagnostics`: the discovered color modes, advertised and overridden effects, applied overrides, and each of the six rendering tiers in the order they were tried — marked `selected`, or `rejected` with the reason. Include an effect name to explain that effect's resolution; send `{"diagnostics": true}` for discovery facts alone. An unknown effect name comes back with the reason instead of a strategy.
+The extension sends no light commands in response, and publishes the answer to `zigbee2mqtt/<entity>/diagnostics`:
 
-A group answers with one explanation per member device, because a mixed group can resolve the same effect differently per bulb.
+```json
+{
+  "entity": "Living Room Lamp",
+  "effect": "cosmos",
+  "explanations": [
+    {
+      "capabilities": {
+        "friendlyName": "Living Room Lamp",
+        "definitionModel": "LED1623G12",
+        "isLight": true,
+        "supportsBrightness": true,
+        "supportsColor": false,
+        "supportsColorTemp": false,
+        "supportedColorModes": ["brightness"],
+        "advertisedEffects": [],
+        "supportedNativeEffects": [],
+        "unsupportedNativeEffects": [],
+        "colorModifiableEffects": [],
+        "appliedOverrides": []
+      },
+      "available": true,
+      "resolution": {
+        "selectedStrategy": "brightness_only",
+        "steps": [
+          {"strategy": "native", "outcome": "rejected", "reason": "The device exposes no native effect list."},
+          {"strategy": "native_substitution", "outcome": "rejected", "reason": "No supported native effect is available to substitute."},
+          {"strategy": "static_rgb", "outcome": "rejected", "reason": "The device has no color capability, so no static color can be set."},
+          {"strategy": "tunable_white", "outcome": "rejected", "reason": "The device has no color temperature capability."},
+          {"strategy": "brightness_only", "outcome": "selected"}
+        ]
+      }
+    }
+  ]
+}
+```
+
+`explanations` holds one entry per device: a device answers for itself, and a group answers for every member, because a mixed group can resolve the same effect differently per bulb. Each entry reports the capabilities discovery found, `available` (an offline device is skipped by execution, so its strategy is theoretical), and `resolution` — the strategy selected plus every stronger tier with the reason it was rejected. The real `capabilities` object also carries `deviceId`, `manufacturer`, `modelId`, `firmwareVersion`, the individual `supports*` flags, `endpoints` and `groupIds`.
+
+`resolution` is absent for a discovery-only query: send `{"diagnostics": true}` (or any non-string) to get facts without a strategy. An unknown effect name, or a device that is not a light, comes back with a `reason` instead of a strategy. A group with no members replies with an empty `explanations` list and a `reason`.
+
+**Logging.** At the default `logging.level: info` each device produces one line, so a large group does not flood the log:
+
+```
+[universal-effects] Discovered 'Living Room Lamp': modes=[brightness], native=[], strategy=brightness only
+```
+
+Set `logging.level: debug` to get the full tier-by-tier report written to the log as well.
 
 ## Development
 
