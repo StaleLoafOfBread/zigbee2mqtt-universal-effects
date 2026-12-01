@@ -9,11 +9,29 @@ export interface PatchedDiscoveryResult {
     readonly payload: string;
 }
 
-function hasExactUniversalEffectList(value: unknown): boolean {
-    if (!Array.isArray(value) || value.length !== UNIVERSAL_EFFECTS.length) {
+function hasAllUniversalEffects(value: unknown): boolean {
+    if (!Array.isArray(value)) {
         return false;
     }
-    return UNIVERSAL_EFFECTS.every((effect, index) => value[index] === effect);
+    const present = new Set(value.filter((effect): effect is string => typeof effect === "string"));
+    return UNIVERSAL_EFFECTS.every((effect) => present.has(effect));
+}
+
+/**
+ * Appends the universal effects to the list a light already exposes. Replacing it would strip
+ * vendor effects (Hue's `stop_hue_effect`, for example) that existing automations and templates
+ * test for membership, so the patch is additive.
+ */
+function mergeEffectLists(existing: unknown): string[] {
+    const merged = Array.isArray(existing)
+        ? [...new Set(existing.filter((effect): effect is string => typeof effect === "string"))]
+        : [];
+    for (const effect of UNIVERSAL_EFFECTS) {
+        if (!merged.includes(effect)) {
+            merged.push(effect);
+        }
+    }
+    return merged;
 }
 
 /**
@@ -40,8 +58,8 @@ export function extractLightDiscoveryRelativeTopic(
 }
 
 /**
- * Patches an outgoing Zigbee2MQTT Home Assistant light discovery payload to expose the
- * universal effects list and route light commands through the extension's universal command topic.
+ * Patches an outgoing Zigbee2MQTT Home Assistant light discovery payload to add the
+ * universal effects to the light's own list and route light commands through the universal command topic.
  * Returns `patched: false` if the message is empty (removal), invalid, or already patched to
  * prevent MQTT feedback loops.
  */
@@ -79,7 +97,7 @@ export function patchLightDiscoveryMessage(
 
     const universalSuffix = `/${TOPIC_CONSTANTS.UNIVERSAL_COMMAND_SEGMENT}`;
     const alreadyUniversalTopic = commandTopic.endsWith(universalSuffix);
-    const alreadyHasEffects = parsed.effect === true && hasExactUniversalEffectList(parsed.effect_list);
+    const alreadyHasEffects = parsed.effect === true && hasAllUniversalEffects(parsed.effect_list);
 
     if (alreadyUniversalTopic && alreadyHasEffects) {
         return {patched: false, relativeTopic, payload: rawPayload};
@@ -94,7 +112,7 @@ export function patchLightDiscoveryMessage(
         ...parsed,
         command_topic: nextCommandTopic,
         effect: true,
-        effect_list: [...UNIVERSAL_EFFECTS],
+        effect_list: mergeEffectLists(parsed.effect_list),
     };
 
     return {

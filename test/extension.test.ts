@@ -1,7 +1,6 @@
 import {readdirSync, readFileSync, statSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
-import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
 import {
     createExtension,
     createIkeaRgbBulb,
@@ -90,7 +89,32 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         const parsed = JSON.parse(patchedPublishes[0]!.payload) as Record<string, unknown>;
         expect(parsed.command_topic).toBe("zigbee2mqtt/living_room/lamp/universal_effect");
         expect(parsed.effect).toBe(true);
-        expect(parsed.effect_list).toEqual([...UNIVERSAL_EFFECTS]);
+        // Vendor effects stay available: only the missing universal ones are appended.
+        expect(parsed.effect_list).toEqual([
+            "blink",
+            "breathe",
+            "cosmos",
+            "underwater",
+            "sunbeam",
+            "enchant",
+            "sunset",
+            "sunrise",
+            "candle",
+            "fireplace",
+            "sparkle",
+            "opal",
+            "glisten",
+            "colorloop",
+            "okay",
+        ]);
+
+        // Re-publishing the patched config must not start an MQTT loop.
+        runtime.eventBus.emitMQTTMessagePublished({
+            topic: discoveryTopic,
+            payload: patchedPublishes[0]!.payload,
+        });
+        await Promise.resolve();
+        expect(runtime.publishedMqtt.filter((m) => m.topic === discoveryTopic)).toHaveLength(1);
 
         // Empty removal payload must not be republished.
         runtime.eventBus.emitMQTTMessagePublished({
