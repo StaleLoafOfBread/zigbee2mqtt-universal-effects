@@ -1,6 +1,7 @@
 import {readdirSync, readFileSync, statSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
+import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
 import {
     createExtension,
     createIkeaRgbBulb,
@@ -90,22 +91,10 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         expect(parsed.command_topic).toBe("zigbee2mqtt/living_room/lamp/universal_effect");
         expect(parsed.effect).toBe(true);
         // Vendor effects stay available: only the missing universal ones are appended.
+        const nativeEffects = ["blink", "breathe"];
         expect(parsed.effect_list).toEqual([
-            "blink",
-            "breathe",
-            "cosmos",
-            "underwater",
-            "sunbeam",
-            "enchant",
-            "sunset",
-            "sunrise",
-            "candle",
-            "fireplace",
-            "sparkle",
-            "opal",
-            "glisten",
-            "colorloop",
-            "okay",
+            ...nativeEffects,
+            ...UNIVERSAL_EFFECTS.filter((effect) => !nativeEffects.includes(effect)),
         ]);
 
         // Re-publishing the patched config must not start an MQTT loop.
@@ -123,6 +112,72 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         });
         await Promise.resolve();
         expect(runtime.publishedMqtt.filter((m) => m.topic === discoveryTopic)).toHaveLength(1);
+
+        await ext.stop();
+    });
+
+    it("leaves a Hue effect list untouched when every universal effect is already present", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        const discoveryTopic = "homeassistant/light/0x01/light/config";
+        const hueEffectList = [
+            ...UNIVERSAL_EFFECTS,
+            "channel_change",
+            "finish_effect",
+            "stop_effect",
+            "stop_hue_effect",
+        ];
+        runtime.eventBus.emitMQTTMessagePublished({
+            topic: discoveryTopic,
+            payload: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/hue_lamp/set",
+                effect: true,
+                effect_list: hueEffectList,
+            }),
+        });
+        await Promise.resolve();
+
+        const published = runtime.publishedMqtt.filter((message) => message.topic === discoveryTopic);
+        expect(published).toHaveLength(1);
+        const parsed = JSON.parse(published[0]!.payload) as Record<string, unknown>;
+        expect(parsed.command_topic).toBe("zigbee2mqtt/hue_lamp/universal_effect");
+        expect(parsed.effect_list).toEqual(hueEffectList);
+
+        await ext.stop();
+    });
+
+    it("keeps a group's vendor effects while adding the universal list", async () => {
+        const hue = createNewHueBulb("0x01", "hue_lamp");
+        const group = createMockGroup(1, "family_room", [hue]);
+        const runtime = createMockRuntime([hue], [group]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        const discoveryTopic = "homeassistant/light/family_room/light/config";
+        const groupEffectList = ["stop_hue_effect", "channel_change", "colorloop"];
+        runtime.eventBus.emitMQTTMessagePublished({
+            topic: discoveryTopic,
+            payload: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/family_room/set",
+                effect: true,
+                effect_list: groupEffectList,
+            }),
+        });
+        await Promise.resolve();
+
+        const published = runtime.publishedMqtt.filter((message) => message.topic === discoveryTopic);
+        expect(published).toHaveLength(1);
+        const parsed = JSON.parse(published[0]!.payload) as Record<string, unknown>;
+        expect(parsed.command_topic).toBe("zigbee2mqtt/family_room/universal_effect");
+        expect(parsed.effect_list).toEqual([
+            ...groupEffectList,
+            ...UNIVERSAL_EFFECTS.filter((effect) => !groupEffectList.includes(effect)),
+        ]);
 
         await ext.stop();
     });
