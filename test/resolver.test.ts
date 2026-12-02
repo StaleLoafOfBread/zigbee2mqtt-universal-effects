@@ -145,7 +145,7 @@ describe("Effect Resolution Priority (§14.2)", () => {
 
         expect(res.ok).toBe(true);
         if (!res.ok) return;
-        expect(res.plan.renderingStrategy).toBe("static_rgb");
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
         expect(res.plan.physicalEffect).toBeNull();
         expect(res.plan.payload.effect).toBeUndefined();
         expect(res.plan.payload.color).toEqual({r: 55, g: 20, b: 145});

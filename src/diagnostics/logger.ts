@@ -12,7 +12,7 @@ const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
 const STRATEGY_DISPLAY_LABELS: Readonly<Record<ResolvedEffectPlan["renderingStrategy"], string>> = {
     native: "native",
     native_substitution: "native substitution",
-    static_rgb: "static RGB",
+    basic_rgb: "static RGB",
     tunable_white: "tunable white",
     brightness_only: "brightness only",
     on_off: "on/off only",

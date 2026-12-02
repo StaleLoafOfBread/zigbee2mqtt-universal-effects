@@ -214,7 +214,7 @@ The extension sends no light commands in response, and publishes the answer to `
         "steps": [
           {"strategy": "native", "outcome": "rejected", "reason": "The device exposes no native effect list."},
           {"strategy": "native_substitution", "outcome": "rejected", "reason": "No supported native effect is available to substitute."},
-          {"strategy": "static_rgb", "outcome": "rejected", "reason": "The device has no color capability, so no static color can be set."},
+          {"strategy": "basic_rgb", "outcome": "rejected", "reason": "The device has no color capability, so no static color can be set."},
           {"strategy": "tunable_white", "outcome": "rejected", "reason": "The device has no color temperature capability."},
           {"strategy": "brightness_only", "outcome": "selected"}
         ]

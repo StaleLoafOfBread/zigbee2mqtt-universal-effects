@@ -83,7 +83,7 @@ describe("Capability Discovery Cache", () => {
 
         const after = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
         expect(tracker.calls).toBe(2);
-        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("static_rgb");
+        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("basic_rgb");
         expect(after?.resolvedPlans[0]?.capabilities.advertisedEffects).toEqual([]);
 
         await ext.stop();
@@ -307,7 +307,7 @@ describe("Capability Discovery Cache", () => {
 
         const after = await ext.executeUniversalEffect(hue, {effect: "cosmos"});
         expect(tracker.calls).toBe(2);
-        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("static_rgb");
+        expect(after?.resolvedPlans[0]?.renderingStrategy).toBe("basic_rgb");
         expect(after?.resolvedPlans[0]?.capabilities.advertisedEffects).toEqual([]);
 
         await ext.stop();

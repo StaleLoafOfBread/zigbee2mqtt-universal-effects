@@ -27,7 +27,7 @@ export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EF
  * Rendering strategies whose command carries a colour the palette cycle can fade between: a static
  * colour, or a native (or substituted) effect tinted with that colour.
  */
-export const ANIMATED_RENDERING_STRATEGIES = ["native", "native_substitution", "static_rgb"] as const;
+export const ANIMATED_RENDERING_STRATEGIES = ["native", "native_substitution", "basic_rgb"] as const;
 
 /** Derived lookup so the executor has one membership check for schedulable plans. */
 export const ANIMATED_RENDERING_STRATEGY_SET: ReadonlySet<string> = new Set(ANIMATED_RENDERING_STRATEGIES);
@@ -57,7 +57,7 @@ export const UNIVERSAL_EFFECTS = [
 export const RENDERING_STRATEGIES = [
     "native",
     "native_substitution",
-    "static_rgb",
+    "basic_rgb",
     "tunable_white",
     "brightness_only",
     "on_off",

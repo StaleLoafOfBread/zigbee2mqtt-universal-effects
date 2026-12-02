@@ -15,7 +15,7 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
   device, `unref`'d, never throwing out of its callback, and cancelled on any new request, manual
   control, off/offline,   removal, and `stop()`. Animated plans may keep a colour-modifiable native effect (`prism`,
   `sparkle`, `fireplace`, `opal`, or a substitution) running and only change its tint, so they can
-  render as `native` or `native_substitution`, not just `static_rgb`; the cycle payload starts from
+  render as `native` or `native_substitution`, not just `basic_rgb`; the cycle payload starts from
   the plan payload so the native effect survives every step. Every other effect is a single static
   command: no software animation (flicker, brightness oscillation) is added for them. Time windows elsewhere are
   evaluated by comparing timestamps, e.g. the echo-confirmation grace period in

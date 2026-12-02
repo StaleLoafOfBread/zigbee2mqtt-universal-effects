@@ -14,7 +14,7 @@ Every bulb is resolved on its own, so a mixed group can render one request diffe
 | --- | --- | --- | --- |
 | 1 | `native` | The bulb advertises an effect with the same name, so it runs its own hardware effect. An animated effect also receives a palette colour and the effect's default brightness. | ChromaSync Hue on `cosmos` |
 | 2 | `native_substitution` | A native effect from the effect's substitution list runs instead of the requested one, tinted with a palette colour where the bulb allows it. | ChromaSync Hue on `christmas` |
-| 3 | `static_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. | IKEA TRADFRI GU10 CWS on `cosmos` |
+| 3 | `basic_rgb` | The bulb receives one palette colour as a static colour, with the effect's default brightness. | IKEA TRADFRI GU10 CWS on `cosmos` |
 | 4 | `tunable_white` | The bulb receives the effect's fallback colour temperature, with its fallback brightness. | Adjustable white on `cosmos` |
 | 5 | `brightness_only` | The bulb simply turns on at the effect's fallback brightness. | a dimmable bulb with no colour or white control |
 | 6 | `on_off` | The bulb only supports on/off, so the effect becomes a plain “on”. | a bulb that can only switch |
@@ -69,7 +69,7 @@ Groups accept the palette selection keys under `group_overrides.<group friendly 
 | --- | --- | --- |
 | Bulb with the native effect | `native` | `{"state":"ON","effect":"fireplace"}` |
 | Bulb with a native substitute | `native_substitution` | `{"state":"ON","effect":"candle","color":{"r":255,"g":72,"b":12},"brightness":165}` |
-| RGB colour bulb | `static_rgb` | `{"state":"ON","color":{"r":255,"g":72,"b":12},"brightness":165}` |
+| RGB colour bulb | `basic_rgb` | `{"state":"ON","color":{"r":255,"g":72,"b":12},"brightness":165}` |
 | Tunable-white bulb | `tunable_white` | `{"state":"ON","color_temp":500,"brightness":140}` |
 | Dimmable bulb | `brightness_only` | `{"state":"ON","brightness":140}` |
 | On/off switch | `on_off` | `{"state":"ON"}` |
@@ -107,25 +107,25 @@ _Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqt
 
 | Effect | ChromaSync Hue | Hue colour | Adjustable white | IKEA TRADFRI GU10 CWS | Third Reality nightlight |
 | --- | --- | --- | --- | --- | --- |
-| `cosmos` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `underwater` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `sunbeam` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `enchant` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `sunset` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `sunrise` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `candle` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `fireplace` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `sparkle` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `opal` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `glisten` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `colorloop` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `blink` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `breathe` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `okay` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
-| `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
-| `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `static_rgb` | `static_rgb` |
-| `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `static_rgb` | `static_rgb` |
-| `prism` | `native` | `native` | `tunable_white` | `static_rgb` | `static_rgb` |
+| `cosmos` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `underwater` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `sunbeam` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `enchant` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `sunset` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `sunrise` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `candle` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `fireplace` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `sparkle` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `opal` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `glisten` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `colorloop` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `blink` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `breathe` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `okay` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `christmas` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `halloween` | `native_substitution` (`fireplace`) | `native_substitution` (`fireplace`) | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `patriotic` | `native_substitution` (`sparkle`) | `native_substitution` (`sparkle`) | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `prism` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 
 A cell names the tier the bulb stops at. An effect in parentheses is the native effect the bulb runs instead of the requested one, with the palette colour applied as its tint.
 
@@ -164,7 +164,7 @@ Deep space purples, blues, and violets
 | Motion | Static command |
 | Palette | <img src="effect-palettes/cosmos.svg" alt="cosmos default colours: #371491, #6e19be, #1e32af" width="130"> `#371491` `#6e19be` `#1e32af` |
 | Default brightness | 70% (178 of 254) |
-| Resolution order | `native` → `native_substitution` (`candle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`candle`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `candle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/cosmos-white.svg" alt="cosmos white fallback: 4500 K" width="42"> 4500 K (222 mireds) at 45% (114 of 254) |
@@ -178,7 +178,7 @@ Oceanic cyan, deep blue, and teal tones
 | Motion | Static command |
 | Palette | <img src="effect-palettes/underwater.svg" alt="underwater default colours: #006eff, #00bed2, #0046c8" width="130"> `#006eff` `#00bed2` `#0046c8` |
 | Default brightness | 75% (191 of 254) |
-| Resolution order | `native` → `native_substitution` (`glisten`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`glisten`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `glisten` (colour tinting required) |
 | White fallback | <img src="effect-palettes/underwater-white.svg" alt="underwater white fallback: 5500 K" width="42"> 5500 K (182 mireds) at 60% (152 of 254) |
@@ -192,7 +192,7 @@ Warm golden sunlight and amber glow
 | Motion | Static command |
 | Palette | <img src="effect-palettes/sunbeam.svg" alt="sunbeam default colours: #ffc34b, #ffa52d, #ffdc78" width="130"> `#ffc34b` `#ffa52d` `#ffdc78` |
 | Default brightness | 90% (229 of 254) |
-| Resolution order | `native` → `native_substitution` (`candle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`candle`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `candle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/sunbeam-white.svg" alt="sunbeam white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 90% (229 of 254) |
@@ -206,7 +206,7 @@ Vibrant purple, magenta, and violet shimmer
 | Motion | Static command |
 | Palette | <img src="effect-palettes/enchant.svg" alt="enchant default colours: #af2deb, #eb41af, #5f37e1" width="130"> `#af2deb` `#eb41af` `#5f37e1` |
 | Default brightness | 75% (191 of 254) |
-| Resolution order | `native` → `native_substitution` (`opal`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`opal`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `opal` (colour tinting required) |
 | White fallback | <img src="effect-palettes/enchant-white.svg" alt="enchant white fallback: 3200 K" width="42"> 3200 K (313 mireds) at 55% (140 of 254) |
@@ -220,7 +220,7 @@ Warm sunset orange, red, and amber
 | Motion | Static command |
 | Palette | <img src="effect-palettes/sunset.svg" alt="sunset default colours: #ff5519, #ff7828, #dc322d" width="130"> `#ff5519` `#ff7828` `#dc322d` |
 | Default brightness | 65% (165 of 254) |
-| Resolution order | `native` → `native_substitution` (`fireplace`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`fireplace`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `fireplace` (colour tinting required) |
 | White fallback | <img src="effect-palettes/sunset-white.svg" alt="sunset white fallback: 2000 K" width="42"> 2000 K (500 mireds) at 55% (140 of 254) |
@@ -234,7 +234,7 @@ Soft morning peach, gold, and warm orange
 | Motion | Static command |
 | Palette | <img src="effect-palettes/sunrise.svg" alt="sunrise default colours: #ff9137, #ffb95f, #ff732d" width="130"> `#ff9137` `#ffb95f` `#ff732d` |
 | Default brightness | 80% (203 of 254) |
-| Resolution order | `native` → `native_substitution` (`candle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`candle`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `candle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/sunrise-white.svg" alt="sunrise white fallback: 2400 K" width="42"> 2400 K (417 mireds) at 75% (191 of 254) |
@@ -248,7 +248,7 @@ Warm flickering candle glow
 | Motion | Static command |
 | Palette | <img src="effect-palettes/candle.svg" alt="candle default colours: #ff9329, #ff7d19" width="86"> `#ff9329` `#ff7d19` |
 | Default brightness | 55% (140 of 254) |
-| Resolution order | `native` → `native_substitution` (`fireplace`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`fireplace`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `fireplace` (colour tint optional) |
 | White fallback | <img src="effect-palettes/candle-white.svg" alt="candle white fallback: 2000 K" width="42"> 2000 K (500 mireds) at 45% (114 of 254) |
@@ -262,7 +262,7 @@ Deep glowing fireplace embers
 | Motion | Static command |
 | Palette | <img src="effect-palettes/fireplace.svg" alt="fireplace default colours: #ff480c, #ff6914, #e62d08" width="130"> `#ff480c` `#ff6914` `#e62d08` |
 | Default brightness | 65% (165 of 254) |
-| Resolution order | `native` → `native_substitution` (`candle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`candle`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `candle` (colour tint optional) |
 | White fallback | <img src="effect-palettes/fireplace-white.svg" alt="fireplace white fallback: 2000 K" width="42"> 2000 K (500 mireds) at 55% (140 of 254) |
@@ -276,7 +276,7 @@ Crisp warm and cool sparkling highlights
 | Motion | Static command |
 | Palette | <img src="effect-palettes/sparkle.svg" alt="sparkle default colours: #ffe6b4, #dcebff, #ffd291" width="130"> `#ffe6b4` `#dcebff` `#ffd291` |
 | Default brightness | 85% (216 of 254) |
-| Resolution order | `native` → `native_substitution` (`glisten`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`glisten`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `glisten` (colour tint optional) |
 | White fallback | <img src="effect-palettes/sparkle-white.svg" alt="sparkle white fallback: 3500 K" width="42"> 3500 K (286 mireds) at 85% (216 of 254) |
@@ -290,7 +290,7 @@ Iridescent pastel aqua, lavender, and rose
 | Motion | Static command |
 | Palette | <img src="effect-palettes/opal.svg" alt="opal default colours: #96e1ff, #d7a5ff, #ffb9dc" width="130"> `#96e1ff` `#d7a5ff` `#ffb9dc` |
 | Default brightness | 80% (203 of 254) |
-| Resolution order | `native` → `native_substitution` (none built in) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (none built in) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/opal-white.svg" alt="opal white fallback: 4200 K" width="42"> 4200 K (238 mireds) at 75% (191 of 254) |
@@ -304,7 +304,7 @@ Luminous warm golden and soft blue sheen
 | Motion | Static command |
 | Palette | <img src="effect-palettes/glisten.svg" alt="glisten default colours: #ffdc96, #c8e6ff, #ffebc3" width="130"> `#ffdc96` `#c8e6ff` `#ffebc3` |
 | Default brightness | 85% (216 of 254) |
-| Resolution order | `native` → `native_substitution` (`sparkle`) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (`sparkle`) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Only applied when the request supplies a colour; the effect's palette is not sent at this tier. |
 | Substitutes | `sparkle` (colour tint optional) |
 | White fallback | <img src="effect-palettes/glisten-white.svg" alt="glisten white fallback: 3800 K" width="42"> 3800 K (263 mireds) at 80% (203 of 254) |
@@ -318,7 +318,7 @@ Native hardware color cycling
 | Motion | Static command |
 | Palette | <img src="effect-palettes/colorloop.svg" alt="colorloop default colours: #7850ff, #00c8dc, #ff5aa0" width="130"> `#7850ff` `#00c8dc` `#ff5aa0` |
 | Default brightness | 80% (203 of 254) |
-| Resolution order | `native` → `native_substitution` (none built in) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (none built in) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Ignored: `colorloop` is a native effect that takes no colour, so the palette is never sent with it. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/colorloop-white.svg" alt="colorloop white fallback: 4000 K" width="42"> 4000 K (250 mireds) at 80% (203 of 254) |
@@ -332,7 +332,7 @@ Native hardware single blink alert
 | Motion | Static command |
 | Palette | <img src="effect-palettes/blink.svg" alt="blink default colours: #ffffff" width="42"> `#ffffff` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `native` → `native_substitution` (none built in) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (none built in) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Ignored: `blink` is a native effect that takes no colour, so the palette is never sent with it. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/blink-white.svg" alt="blink white fallback: 4000 K" width="42"> 4000 K (250 mireds) at 100% (254 of 254) |
@@ -346,7 +346,7 @@ Native hardware gentle breathe alert
 | Motion | Static command |
 | Palette | <img src="effect-palettes/breathe.svg" alt="breathe default colours: #ffe6be" width="42"> `#ffe6be` |
 | Default brightness | 70% (178 of 254) |
-| Resolution order | `native` → `native_substitution` (none built in) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (none built in) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Ignored: `breathe` is a native effect that takes no colour, so the palette is never sent with it. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/breathe-white.svg" alt="breathe white fallback: 3000 K" width="42"> 3000 K (333 mireds) at 70% (178 of 254) |
@@ -360,7 +360,7 @@ Native hardware confirmation flash
 | Motion | Static command |
 | Palette | <img src="effect-palettes/okay.svg" alt="okay default colours: #50dc64" width="42"> `#50dc64` |
 | Default brightness | 85% (216 of 254) |
-| Resolution order | `native` → `native_substitution` (none built in) → `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `native` → `native_substitution` (none built in) → `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Ignored: `okay` is a native effect that takes no colour, so the palette is never sent with it. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/okay-white.svg" alt="okay white fallback: 4000 K" width="42"> 4000 K (250 mireds) at 85% (216 of 254) |
@@ -374,7 +374,7 @@ Each bulb alternates between red and green on its own random schedule
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/christmas.svg" alt="christmas default colours: #dc1e1e, #008c3c" width="86"> `#dc1e1e` `#008c3c` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `sparkle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/christmas-white.svg" alt="christmas white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 60% (152 of 254) |
@@ -389,7 +389,7 @@ Each bulb cycles between slime green, purple, and orange
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/halloween.svg" alt="halloween default colours: #78dc1e, #9628d2, #ff7814" width="130"> `#78dc1e` `#9628d2` `#ff7814` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `fireplace` (colour tinting required) |
 | White fallback | <img src="effect-palettes/halloween-white.svg" alt="halloween white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 60% (152 of 254) |
@@ -404,7 +404,7 @@ Each bulb cycles between red, white, and blue
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/patriotic.svg" alt="patriotic default colours: #dc1e1e, #ffffff, #193cc8" width="130"> `#dc1e1e` `#ffffff` `#193cc8` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `sparkle` (colour tinting required) |
 | White fallback | <img src="effect-palettes/patriotic-white.svg" alt="patriotic white fallback: 4000 K" width="42"> 4000 K (250 mireds) at 65% (165 of 254) |
@@ -419,7 +419,7 @@ Each bulb cycles through pure, fully saturated hues, or any palette supplied wit
 | Motion | Animated palette cycle |
 | Palette | <img src="effect-palettes/prism.svg" alt="prism default colours: #ff0000, #ff8000, #ffff00, #80ff00, #00ff00, #00ff80, #00ffff, #0080ff, #0000ff, #8000ff, #ff00ff, #ff0080" width="526"> `#ff0000` `#ff8000` `#ffff00` `#80ff00` `#00ff00` `#00ff80` `#00ffff` `#0080ff` `#0000ff` `#8000ff` `#ff00ff` `#ff0080` |
 | Default brightness | 100% (254 of 254) |
-| Resolution order | `static_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Resolution order | `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | `opal` (colour tinting required) |
 | White fallback | <img src="effect-palettes/prism-white.svg" alt="prism white fallback: 3000 K" width="42"> 3000 K (333 mireds) at 75% (191 of 254) |

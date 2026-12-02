@@ -86,13 +86,13 @@ describe("Capability Discovery Explanations", () => {
         expect(steps.map((step) => [step.strategy, step.outcome])).toEqual([
             ["native", "rejected"],
             ["native_substitution", "rejected"],
-            ["static_rgb", "rejected"],
+            ["basic_rgb", "rejected"],
             ["tunable_white", "rejected"],
             ["brightness_only", "selected"],
         ]);
 
         expect(stepFor(steps, "native").reason).toContain("exposes no native effect list");
-        expect(stepFor(steps, "static_rgb").reason).toContain("no color capability");
+        expect(stepFor(steps, "basic_rgb").reason).toContain("no color capability");
         expect(stepFor(steps, "tunable_white").reason).toContain("no color temperature capability");
         expect(stepFor(steps, "brightness_only").reason).toBeUndefined();
     });

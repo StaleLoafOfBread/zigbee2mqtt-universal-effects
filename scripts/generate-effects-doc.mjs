@@ -34,7 +34,7 @@ const STRATEGY_SUMMARIES = {
     native_substitution:
         "A native effect from the effect's substitution list runs instead of the requested one, " +
         "tinted with a palette colour where the bulb allows it.",
-    static_rgb:
+    basic_rgb:
         "The bulb receives one palette colour as a static colour, with the effect's default brightness.",
     tunable_white:
         "The bulb receives the effect's fallback colour temperature, with its fallback brightness.",

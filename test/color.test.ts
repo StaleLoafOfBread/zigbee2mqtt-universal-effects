@@ -87,7 +87,7 @@ describe("User-Supplied Parameter Precedence & Color Handling (§14.3)", () => {
 
         expect(res.ok).toBe(true);
         if (!res.ok) return;
-        expect(res.plan.renderingStrategy).toBe("static_rgb");
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
         expect(res.plan.physicalEffect).toBeNull();
         expect(res.plan.payload.color).toEqual({r: 255, g: 0, b: 0});
     });

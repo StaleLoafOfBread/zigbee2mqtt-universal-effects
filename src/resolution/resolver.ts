@@ -324,7 +324,7 @@ function tryResolveStaticRgb(
         friendlyName: capabilities.friendlyName,
         endpointName: options.endpointName,
         requestedEffect: effectDef.name,
-        renderingStrategy: "static_rgb",
+        renderingStrategy: "basic_rgb",
         physicalEffect: null,
         payload,
         selectedColor,
@@ -487,7 +487,7 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
                   "is compatible with this request (color support or color modification required).",
     },
     {
-        strategy: "static_rgb",
+        strategy: "basic_rgb",
         resolve: (effectDef, request, capabilities, options) =>
             tryResolveStaticRgb(effectDef, request, capabilities, options),
         describeRejection: () => "The device has no color capability, so no static color can be set.",

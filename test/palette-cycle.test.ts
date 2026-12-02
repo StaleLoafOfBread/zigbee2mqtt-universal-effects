@@ -385,7 +385,7 @@ describe("Animated palette effects", () => {
             {randomFn: ZERO_RANDOM},
         );
 
-        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("static_rgb");
+        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("basic_rgb");
         expect(transport.commands[0]!.payload).toEqual({
             state: "ON",
             color: {r: 255, g: 0, b: 0},
