@@ -1,6 +1,7 @@
 # Zigbee2MQTT External Extension API Investigation
 
-This document records the findings from inspecting the current Zigbee2MQTT (2.x) core source (`lib/extension/extension.ts`, `lib/extension/externalExtensions.ts`, `lib/extension/externalJS.ts`, `lib/controller.ts`, `lib/eventBus.ts`, `lib/extension/publish.ts`, `lib/extension/homeassistant.ts`, `lib/state.ts`, `lib/model/device.ts`, and `lib/model/group.ts`) against each requirement in `plan.md`.
+This document records the findings from inspecting the current Zigbee2MQTT (2.x) core source (`lib/extension/extension.ts`, `lib/extension/externalExtensions.ts`, `lib/extension/externalJS.ts`, `lib/controller.ts`, `lib/eventBus.ts`, `lib/extension/publish.ts`, `lib/extension/homeassistant.ts`, `lib/state.ts`, `lib/model/device.ts`, and `lib/model/group.ts`) against each of the extension's requirements. The extension's own invariants are recorded in
+[design-notes.md](./design-notes.md).
 
 ## Summary Matrix
 

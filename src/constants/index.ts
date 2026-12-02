@@ -5,10 +5,19 @@
 /**
  * Animated palette effects: every bulb starts on a random palette colour, then moves to another
  * palette colour on its own random schedule. Named here so no logic repeats a string literal.
+ * These are always software colour cycles: a native effect brings its own colours and timing, which
+ * would replace the palette and its schedule, so resolution never activates one for these names.
  */
 export const CHRISTMAS_EFFECT_NAME = "christmas";
 export const HALLOWEEN_EFFECT_NAME = "halloween";
 export const PATRIOTIC_EFFECT_NAME = "patriotic";
+export const EASTER_EFFECT_NAME = "easter";
+export const JUNETEENTH_EFFECT_NAME = "juneteenth";
+export const MARINE_CORPS_EFFECT_NAME = "marine_corps";
+export const NEW_YEARS_EFFECT_NAME = "new_years";
+export const ST_PATRICKS_EFFECT_NAME = "st_patricks";
+export const THANKSGIVING_EFFECT_NAME = "thanksgiving";
+export const VALENTINES_EFFECT_NAME = "valentines";
 /** `prism` cycles a rich, vibrant spectrum by default and any supplied palette on request. */
 export const PRISM_EFFECT_NAME = "prism";
 
@@ -17,6 +26,13 @@ export const ANIMATED_EFFECT_NAMES = [
     CHRISTMAS_EFFECT_NAME,
     HALLOWEEN_EFFECT_NAME,
     PATRIOTIC_EFFECT_NAME,
+    EASTER_EFFECT_NAME,
+    JUNETEENTH_EFFECT_NAME,
+    MARINE_CORPS_EFFECT_NAME,
+    NEW_YEARS_EFFECT_NAME,
+    ST_PATRICKS_EFFECT_NAME,
+    THANKSGIVING_EFFECT_NAME,
+    VALENTINES_EFFECT_NAME,
     PRISM_EFFECT_NAME,
 ] as const;
 
@@ -24,13 +40,11 @@ export const ANIMATED_EFFECT_NAMES = [
 export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EFFECT_NAMES);
 
 /**
- * Rendering strategies whose command carries a colour the palette cycle can fade between: a static
- * colour, or a native (or substituted) effect tinted with that colour.
+ * Effect values that stop a running native effect, most specific first. A palette cycle sends the
+ * first one the device advertises, so a previously running effect cannot tint or animate its
+ * colours.
  */
-export const ANIMATED_RENDERING_STRATEGIES = ["native", "native_substitution", "basic_rgb"] as const;
-
-/** Derived lookup so the executor has one membership check for schedulable plans. */
-export const ANIMATED_RENDERING_STRATEGY_SET: ReadonlySet<string> = new Set(ANIMATED_RENDERING_STRATEGIES);
+export const STOP_EFFECT_COMMAND_VALUES = ["stop_hue_effect", "stop_effect", "none"] as const;
 
 export const UNIVERSAL_EFFECTS = [
     "cosmos",
@@ -51,6 +65,13 @@ export const UNIVERSAL_EFFECTS = [
     CHRISTMAS_EFFECT_NAME,
     HALLOWEEN_EFFECT_NAME,
     PATRIOTIC_EFFECT_NAME,
+    EASTER_EFFECT_NAME,
+    JUNETEENTH_EFFECT_NAME,
+    MARINE_CORPS_EFFECT_NAME,
+    NEW_YEARS_EFFECT_NAME,
+    ST_PATRICKS_EFFECT_NAME,
+    THANKSGIVING_EFFECT_NAME,
+    VALENTINES_EFFECT_NAME,
     PRISM_EFFECT_NAME,
 ] as const;
 
@@ -117,20 +138,58 @@ export const EFFECT_SETTING_KEYS = {
     MODE: "effect_mode",
 } as const;
 
-/** How an animated palette picks its next colour: random (never the current one) or in order. */
+/**
+ * Request key overriding `effect_group_mode` for a single request. Home Assistant publishes an
+ * effect straight to the universal effect topic, so one automation can send a room's fixtures to a
+ * group command that keeps them in sync and then address the rest of the bulbs on their own.
+ * Consumed here like the animated palette settings, never forwarded to the bulb.
+ */
+export const GROUP_MODE_REQUEST_KEY = "effect_group_mode";
+
+/**
+ * How an animated palette picks its next colour: `random` shows the palette colour the fewest bulbs
+ * in the room are currently showing (ties broken randomly; a bulb running alone is its own room),
+ * `sequence` walks the palette in order. Neither repeats the colour already showing.
+ */
 export const EFFECT_MODES = ["random", "sequence"] as const;
 
 /** Derived lookup so request parsing and the scheduler share one membership check. */
 export const EFFECT_MODE_SET: ReadonlySet<string> = new Set(EFFECT_MODES);
 
 /**
+ * How a request that targets a Zigbee group is executed.
+ *
+ * - `group_common` resolves every member against the capabilities they all share, the lowest
+ *   common solution, and sends one group command. The group behaves identically even where a
+ *   member could render a richer effect on its own.
+ * - `group_best` resolves per bulb and sends a group command only where the payloads already
+ *   match, so no member gives up a better effect for the group.
+ * - `individual_distinct` resolves per bulb, commands every member individually, and keeps an
+ *   animated palette from leaving every bulb on the same colour.
+ */
+export const GROUP_EFFECT_MODES = ["group_common", "group_best", "individual_distinct"] as const;
+
+/** Derived lookup so validation, execution and diagnostics share one membership check. */
+export const GROUP_EFFECT_MODE_SET: ReadonlySet<string> = new Set(GROUP_EFFECT_MODES);
+
+/**
+ * Key prefix for a palette cycle that commands a whole group at once, keeping those schedules
+ * distinct from the per-device cycles keyed by IEEE address.
+ */
+export const GROUP_CYCLE_KEY_PREFIX = "group:";
+
+/**
  * `effect_speed` uses the same 0-1 scale as the Hue `effect_speed` input (0 = slowest, 1 = fastest)
  * and scales both the dwell and the fade. 0.5, the default, keeps the 1-30 minute dwell and the
  * 15-30 second fade; 0 stretches them to a quarter speed, 1 runs them four times faster.
+ *
+ * Above 1 it is a separate mode: the value is the dwell itself, in minutes, capped at
+ * `MINUTES_MODE_MAX`, while the fade stays at its fastest. `MAX` also marks where that mode begins.
  */
 export const EFFECT_SPEED_LIMITS = {
     MIN: 0,
     MAX: 1,
+    MINUTES_MODE_MAX: 60,
     DEFAULT: 0.5,
 } as const;
 
@@ -211,6 +270,7 @@ export const EFFECT_CYCLE_TIMING = {
     MAX_DWELL_MS: 30 * 60 * 1000,
     MIN_TRANSITION_SECONDS: 15,
     MAX_TRANSITION_SECONDS: 30,
+    MILLISECONDS_PER_MINUTE: 60 * 1000,
 } as const;
 
 export const STATE_TOLERANCES = {
@@ -230,8 +290,17 @@ export const STATE_TOLERANCES = {
  */
 export const CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
 
+/** Manufacturer names Zigbee2MQTT reports for Philips Hue lights. */
+export const HUE_MANUFACTURERS = ["Philips", "Signify Netherlands B.V."] as const;
+
+/**
+ * How long a deferred Hue brightness stays eligible for its follow-up command. The bulb reports the
+ * activated effect within a second, so this only bounds a report that never arrives.
+ */
+export const HUE_BRIGHTNESS_RESTORE_WINDOW_MS = 15 * 1000;
+
 export const LEGACY_HUE_OVERRIDE = {
-    MANUFACTURERS: ["Philips", "Signify Netherlands B.V."] as readonly string[],
+    MANUFACTURERS: HUE_MANUFACTURERS,
     MODEL_ID: "9290012573A",
     MIN_WORKING_FIRMWARE: "1.122.2",
     UNSUPPORTED_EFFECTS: [
@@ -270,7 +339,14 @@ export const NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET: ReadonlySet<string> = new S
  * Effect values Home Assistant and Zigbee2MQTT report when no effect is running, or when an effect
  * was explicitly stopped. State reconciliation treats every one of them as "no physical effect".
  */
-export const STOP_EFFECT_VALUES = ["stop_effect", "finish_effect", "none", "off", ""] as const;
+export const STOP_EFFECT_VALUES = [
+    "stop_effect",
+    "stop_hue_effect",
+    "finish_effect",
+    "none",
+    "off",
+    "",
+] as const;
 
 /** Derived lookup so every reconciliation path shares the same membership check. */
 export const STOP_EFFECT_VALUE_SET: ReadonlySet<string> = new Set(STOP_EFFECT_VALUES);

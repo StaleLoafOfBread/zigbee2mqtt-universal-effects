@@ -29,19 +29,20 @@ const SWATCH_HEIGHT_PX = 28;
  */
 const STRATEGY_SUMMARIES = {
     native:
-        "The bulb advertises an effect with the same name, so it runs its own hardware effect. " +
-        "An animated effect also receives a palette colour and the effect's default brightness.",
+        "The bulb advertises an effect with the same name, so it runs its own hardware effect, " +
+        "coloured by the request when the effect accepts a colour. Palette effects never take this tier.",
     native_substitution:
         "A native effect from the effect's substitution list runs instead of the requested one, " +
         "tinted with a palette colour where the bulb allows it.",
     basic_rgb:
-        "The bulb receives one palette colour as a static colour, with the effect's default brightness.",
+        "The bulb receives one palette colour and the effect's default brightness. An animated " +
+        "palette changes that colour over time, fading with a `transition` when the bulb has level " +
+        "control and switching instantly when it does not.",
     tunable_white:
         "The bulb receives the effect's fallback colour temperature, with its fallback brightness.",
     brightness_only: "The bulb simply turns on at the effect's fallback brightness.",
     on_off: "The bulb only supports on/off, so the effect becomes a plain \u201con\u201d.",
 };
-
 
 const BUNDLE_EXPORTS = [
     "EFFECT_DEFINITIONS",
@@ -51,6 +52,7 @@ const BUNDLE_EXPORTS = [
     "EFFECT_PALETTE_LIMITS",
     "EFFECT_SPEED_LIMITS",
     "EFFECT_MODES",
+    "GROUP_EFFECT_MODES",
     "EFFECT_CYCLE_TIMING",
     "ZIGBEE_LIMITS",
     "DEFAULT_CONFIG",
@@ -148,6 +150,7 @@ const {
     EFFECT_PALETTE_LIMITS,
     EFFECT_SPEED_LIMITS,
     EFFECT_MODES,
+    GROUP_EFFECT_MODES,
     EFFECT_CYCLE_TIMING,
     ZIGBEE_LIMITS,
     DEFAULT_CONFIG,
@@ -303,18 +306,66 @@ function buildNotes() {
             `${EFFECT_CYCLE_TIMING.MIN_DWELL_MS / 60000}\u2013` +
             `${EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 60000} minute dwell, over a ` +
             `${EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS}\u2013` +
-            `${EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS} s transition. The next colour is always a ` +
-            "different palette colour, and every step re-sends the plan's full payload, so the " +
+            `${EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS} s transition. The next colour is the ` +
+            "palette colour the fewest bulbs in the room are showing (ties broken at random), and " +
+            "it is never the one already showing. Every step re-sends the plan's full payload, so the " +
             "brightness, passthrough properties and effect stop survive the cycle. None of them " +
             "activates a native effect: they set plain colours and stop any effect already running.",
         "- **Palette overrides.** A request can replace an animated palette with " +
             `${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours via ` +
             '`effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the ' +
             `schedule with \`effect_speed\` (${EFFECT_SPEED_LIMITS.MIN}\u2013` +
-            `${EFFECT_SPEED_LIMITS.MAX}, default ${EFFECT_SPEED_LIMITS.DEFAULT}) and choose ` +
+            `${EFFECT_SPEED_LIMITS.MAX}, default ${EFFECT_SPEED_LIMITS.DEFAULT}; above ` +
+            `${EFFECT_SPEED_LIMITS.MAX} the value is the dwell in minutes, up to ` +
+            `${EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX}) and choose ` +
             `${EFFECT_MODES.map(code).join(" or ")} order with \`effect_mode\`.`,
         "- **Colour temperature is a white fallback.** The `tunable_white` tier renders the effect as " +
             "the listed Kelvin value, clamped to the bulb's own range; the swatch shows that white point.",
+    ].join("\n");
+}
+
+/** One sentence per group mode, describing what actually reaches the bulbs. */
+const GROUP_MODE_SUMMARIES = {
+    group_common:
+        "Every member is resolved against the capabilities they share, the lowest common solution, " +
+        "and the group gets one Zigbee group command. A Hue bulb beside a plain RGB bulb renders the " +
+        "same plain colour instead of its own native effect. Animated palettes cycle as one schedule, " +
+        "so every step is a single group command.",
+    group_best:
+        "Each bulb is resolved on its own and a group command is used only where the resolved " +
+        "payloads already match, so a member that can render a richer effect keeps it.",
+    individual_distinct:
+        "Every member is commanded individually, even where one group command would have worked, and " +
+        "the animated palettes keep members on distinct colours while the palette has a free one, so " +
+        "two bulbs only share a colour once the group is larger than the palette. Static effects keep " +
+        "the `group_best` behaviour.",
+};
+
+function buildGroupModeSection() {
+    const rows = GROUP_EFFECT_MODES.map(
+        (mode) =>
+            `| ${code(mode)}${mode === DEFAULT_CONFIG.effect_group_mode ? " (default)" : ""} | ` +
+            `${GROUP_MODE_SUMMARIES[mode]} |`,
+    );
+
+    return [
+        "## Group effect mode",
+        "",
+        "`effect_group_mode` decides how a request addressed to a Zigbee group is executed; a request " +
+            "to a single bulb always resolves for that bulb alone. The default is " +
+            `${code(DEFAULT_CONFIG.effect_group_mode)}:`,
+        "",
+        "| Mode | What reaches the bulbs |",
+        "| --- | --- |",
+        ...rows,
+        "",
+        `${code("individual_distinct")} only has something to coordinate for the animated palettes: ` +
+            `a static effect such as ${code("cosmos")} gives each bulb one colour and no schedule, so ` +
+            `it keeps ${code("group_best")} instead of sending identical commands one member at a time.`,
+        "",
+        `${code("group_common")} needs \`group_optimization.prefer_zigbee_group_commands\`; with group ` +
+            "commands switched off it falls back to per-device resolution.",
+        "",
     ].join("\n");
 }
 
@@ -380,7 +431,7 @@ function buildEffectSection(definition) {
                 "Palette settings",
                 `\`effect_color\` (${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013` +
                     `${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours), \`effect_speed\` ` +
-                    `(${EFFECT_SPEED_LIMITS.MIN}\u2013${EFFECT_SPEED_LIMITS.MAX}), ` +
+                    `(${EFFECT_SPEED_LIMITS.MIN}\u2013${EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX}), ` +
                     `\`effect_mode\` (${EFFECT_MODES.map(code).join(" or ")})`,
             ),
         );
@@ -716,8 +767,11 @@ function buildCycleWalkthrough() {
             `${EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 60000} minutes. Nothing is sent while it waits, ` +
             "and the timer is `unref`'d so a pending step never holds Zigbee2MQTT open.",
         "3. **When it fires, the next colour is chosen** from the palette: `random` (the default) " +
-            "picks any colour other than the one showing, so a two-colour palette alternates, while " +
-            "`sequence` walks the palette in order and wraps around.",
+            "shows the colour the fewest bulbs in the room are currently showing (a lone bulb's " +
+            "room is just itself), breaking ties at random, so the group spreads across the palette " +
+            "and a two-colour palette alternates, while `sequence` walks the palette in order and " +
+            "wraps around. Neither repeats the colour already showing, and a group larger than its " +
+            "palette must reuse colours.",
         `4. **That step is one command**: the new colour, the same brightness, and a fade ` +
             `(here ${code(toHex(second))} fading in at 22 s, one value out of the random ` +
             `${EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS}\u2013` +
@@ -728,8 +782,9 @@ function buildCycleWalkthrough() {
             "bulb running a native effect, every step also re-sends `effect`, so the hardware effect " +
             "keeps running and only its tint changes. `effect_speed` scales the dwell and the fade " +
             `alike (${EFFECT_SPEED_LIMITS.MIN} is a quarter speed, ${EFFECT_SPEED_LIMITS.MAX} four ` +
-            "times faster), and any new request, manual control, off or offline report, removal or " +
-            "stop cancels the cycle.",
+            "times faster); above that the value is the dwell in minutes instead, with the fade " +
+            `held at its fastest, up to ${EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX}. A new request, ` +
+            "manual control, off or offline report, removal or stop cancels the cycle.",
         "",
     ].join("\n");
 }
@@ -758,6 +813,7 @@ function buildMarkdown(definitions, deviceProfiles) {
         "",
         buildNotes(),
         "",
+        buildGroupModeSection(),
         buildOverrideSection(),
         buildWorkedExample(),
         buildCycleWalkthrough(),

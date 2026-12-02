@@ -3,6 +3,24 @@
 Zigbee2MQTT external extension written in TypeScript. Published as a single bundled `.mjs`
 for `data/external_extensions/`, so `src/` must stay dependency-free and bundle cleanly.
 
+## Two modules, one extension
+
+`src/` is split in two, and the dependency only points one way:
+
+- **`src/core/` — translation.** Turning a universal effect request into physical Zigbee plans:
+  effect definitions and palettes, capability discovery and overrides, palette choice, tier
+  resolution, and batch planning/deduplication. Pure: no timers, no MQTT, no Zigbee2MQTT event bus,
+  no logging. `src/core/index.ts` is the module's public surface — runtime code imports from it,
+  not from a subdirectory.
+- **The runtime.** `src/execution/` (command transport, capability cache, palette cycle),
+  `src/state/`, `src/extension/` and `src/diagnostics/` own Zigbee2MQTT and Home Assistant. They call
+  into `src/core/`; nothing in `src/core/` may import them.
+
+Add new effects, capability rules or resolution logic to `src/core/` with a unit test that needs no
+MQTT runtime; add plumbing to the runtime. `test/modules.test.ts` fails if a core file imports the
+runtime or starts a timer. All of it still ships as one bundle: this is a code boundary, not a
+packaging one.
+
 ## Conventions
 
 - **Shared guards.** Validate unknown input with `isRecord` and `isFiniteNumber` from
@@ -12,12 +30,14 @@ for `data/external_extensions/`, so `src/` must stay dependency-free and bundle 
   one module, `src/execution/palette-cycle.ts`, which drives the animated effects listed in
   `ANIMATED_EFFECT_NAMES` (`christmas`, `halloween`, `patriotic`, and `prism`, whose palette, speed,
   and colour mode can come from the request): one self-rescheduling timer per
-  device, `unref`'d, never throwing out of its callback, and cancelled on any new request, manual
-  control, off/offline,   removal, and `stop()`. Animated plans may keep a colour-modifiable native effect (`prism`,
-  `sparkle`, `fireplace`, `opal`, or a substitution) running and only change its tint, so they can
-  render as `native` or `native_substitution`, not just `basic_rgb`; the cycle payload starts from
-  the plan payload so the native effect survives every step. Every other effect is a single static
-  command: no software animation (flicker, brightness oscillation) is added for them. Time windows elsewhere are
+  device, or one per group when `effect_group_mode` is `group_common`, `unref`'d, never throwing out
+  of its callback, and cancelled on any new request, manual
+  control, off/offline, removal, and `stop()`. Those effects always render as `basic_rgb` plain
+  colours: resolution skips the native and substitution tiers for them, so a native effect (which
+  brings its own colours and timing) never replaces the palette. The cycle payload starts from the
+  plan payload so brightness, passthrough properties and the effect stop survive every step. Every
+  other effect is a single static command: no software animation (flicker, brightness oscillation)
+  is added for them. Time windows elsewhere are
   evaluated by comparing timestamps, e.g. the echo-confirmation grace period in
   `src/state/normalization.ts`, never by scheduling a callback. `test/extension.test.ts` asserts no
   other source file contains a timer.

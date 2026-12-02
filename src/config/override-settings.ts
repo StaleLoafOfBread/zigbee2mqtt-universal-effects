@@ -27,7 +27,7 @@ export const DEVICE_OVERRIDE_SETTINGS: readonly ConfigSettingDoc[] = [
         key: "preferred_substitutions",
         type: "effect name \u2192 effect name",
         description:
-            "Tries this native effect first when the requested effect is not available, once the built-in substitution list has been checked.",
+            "Tries this native effect first when the requested effect is not available, once the built-in substitution list has been checked. The animated palette effects ignore this: they always render as plain colours.",
     },
     {
         key: "color_modifiable_effects",

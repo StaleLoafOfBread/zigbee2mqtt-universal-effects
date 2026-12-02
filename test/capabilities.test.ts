@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
+import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {
     createBrightnessOnlyBulb,
@@ -14,7 +14,7 @@ import {
     HUE_NATIVE_EFFECTS,
 } from "./fixtures.js";
 
-describe("Dynamic Device Capability Discovery (§14.1)", () => {
+describe("Dynamic Device Capability Discovery", () => {
     it("discovers a Philips Hue bulb's real native effects and its colour-modifiable subset", () => {
         const bulb = createNewHueBulb();
         const caps = discoverDeviceCapabilities(bulb, DEFAULT_CONFIG);
@@ -28,7 +28,7 @@ describe("Dynamic Device Capability Discovery (§14.1)", () => {
         expect(caps.colorTempRange).toEqual({minMireds: 153, maxMireds: 500});
         expect(caps.advertisedEffects).toEqual([...HUE_NATIVE_EFFECTS]);
         expect(caps.supportedNativeEffects).toEqual([...HUE_NATIVE_EFFECTS]);
-        // Only effects that accept a static colour alongside them can carry an animated palette.
+        // Only effects that accept a static colour alongside them are colour-modifiable.
         expect(caps.colorModifiableEffects).toEqual([
             "candle",
             "fireplace",

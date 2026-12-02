@@ -1,14 +1,20 @@
 import {existsSync, readFileSync} from "node:fs";
 import path from "node:path";
-import {LOG_LEVELS, PALETTE_SELECTION_STRATEGIES, TOPIC_CONSTANTS} from "../constants/index.js";
-import {isUniversalEffect} from "../effects/definitions.js";
+import {
+    GROUP_EFFECT_MODE_SET,
+    GROUP_EFFECT_MODES,
+    LOG_LEVELS,
+    PALETTE_SELECTION_STRATEGIES,
+    TOPIC_CONSTANTS,
+} from "../constants/index.js";
+import {isUniversalEffect} from "../core/effects/definitions.js";
 import type {
     DeviceOverrideConfig,
     PaletteSelectionConfig,
     PartialUniversalEffectsConfig,
     UniversalEffectsConfig,
 } from "../types/config.js";
-import type {LogLevel, PaletteSelectionStrategy, UniversalEffectName} from "../types/effects.js";
+import type {GroupEffectMode, LogLevel, PaletteSelectionStrategy, UniversalEffectName} from "../types/effects.js";
 import type {Z2MSettings} from "../types/z2m.js";
 import {isRecord} from "../utils/guards.js";
 import {DEFAULT_CONFIG} from "./defaults.js";
@@ -24,6 +30,10 @@ function isPaletteSelectionStrategy(value: unknown): value is PaletteSelectionSt
 
 function isLogLevel(value: unknown): value is LogLevel {
     return typeof value === "string" && VALID_LOG_LEVELS.has(value);
+}
+
+function isGroupEffectMode(value: unknown): value is GroupEffectMode {
+    return typeof value === "string" && GROUP_EFFECT_MODE_SET.has(value);
 }
 
 function sanitizeStringArray(value: unknown): readonly string[] | undefined {
@@ -146,8 +156,17 @@ export function validateConfig(raw?: PartialUniversalEffectsConfig | unknown): U
         throw new Error(`Invalid logging.level '${String(loggingRaw.level)}'. Allowed values: ${LOG_LEVELS.join(", ")}.`);
     }
 
+    if (raw.effect_group_mode !== undefined && !isGroupEffectMode(raw.effect_group_mode)) {
+        throw new Error(
+            `Invalid effect_group_mode '${String(raw.effect_group_mode)}'. Allowed values: ${GROUP_EFFECT_MODES.join(", ")}.`,
+        );
+    }
+
     return {
         enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
+        effect_group_mode: isGroupEffectMode(raw.effect_group_mode)
+            ? raw.effect_group_mode
+            : DEFAULT_CONFIG.effect_group_mode,
         palette_selection: {
             strategy:
                 paletteRaw && isPaletteSelectionStrategy(paletteRaw.strategy)

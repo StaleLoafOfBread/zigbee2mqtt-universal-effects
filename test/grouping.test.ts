@@ -1,9 +1,10 @@
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
+import {EFFECT_CYCLE_TIMING} from "../src/constants/index.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
 import {DiagnosticLogger} from "../src/diagnostics/logger.js";
 import {EffectExecutor} from "../src/execution/executor.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
 import {LogicalStateStore} from "../src/state/logical-state.js";
 import {
     createIkeaRgbBulb,
@@ -15,7 +16,7 @@ import {
     RecordingTransport,
 } from "./fixtures.js";
 
-describe("Group Execution & Zigbee Traffic Optimization (§14.4)", () => {
+describe("Group Execution & Zigbee Traffic Optimization", () => {
     it("sends ONE Zigbee group command when all members support the same native effect", async () => {
         const hueA = createNewHueBulb("0x01", "Hue A");
         const hueB = createNewHueBulb("0x02", "Hue B");
@@ -76,11 +77,11 @@ describe("Group Execution & Zigbee Traffic Optimization (§14.4)", () => {
         expect(transport.commands[0]?.payload).toMatchObject({
             state: "ON",
             effect: "candle",
-            color: {r: 110, g: 25, b: 190},
+            color: {r: 111, g: 0, b: 215},
         });
     });
 
-    it("selects random palette ONCE per group request for group-consistent static RGB fallback", async () => {
+    it("selects random palette ONCE per group request for group-consistent basic RGB fallback", async () => {
         const ikeaA = createIkeaRgbBulb("0x01", "IKEA A", []);
         const ikeaB = createIkeaRgbBulb("0x02", "IKEA B", []);
         const room = createMockGroup(3, "Office", [ikeaA, ikeaB]);
@@ -101,14 +102,14 @@ describe("Group Execution & Zigbee Traffic Optimization (§14.4)", () => {
         const report = await executor.execute(room, parseEffectRequest({effect: "cosmos"})!, {
             randomFn: () => {
                 randomCalls += 1;
-                return 0.7; // selects 3rd palette color [30, 50, 175]
+                return 0.7; // selects 3rd palette color [0, 28, 205]
             },
         });
 
         expect(randomCalls).toBe(1);
         expect(report.zigbeeGroupCommandsSent).toBe(1);
         expect(report.individualCommandsSent).toBe(0);
-        expect(transport.commands[0]?.payload.color).toEqual({r: 30, g: 50, b: 175});
+        expect(transport.commands[0]?.payload.color).toEqual({r: 0, g: 28, b: 205});
     });
 
     it("sends ONE Zigbee group command when all members need the same color-temperature fallback", async () => {
@@ -171,11 +172,11 @@ describe("Group Execution & Zigbee Traffic Optimization (§14.4)", () => {
 
         expect(groupCmd?.targetName).toBe("Living Room Hue");
         expect(groupCmd?.payload.effect).toBe("candle");
-        expect(groupCmd?.payload.color).toEqual({r: 55, g: 20, b: 145});
+        expect(groupCmd?.payload.color).toEqual({r: 46, g: 0, b: 165});
 
         expect(individualCmd?.targetName).toBe("IKEA Bulb C");
         expect(individualCmd?.payload.effect).toBeUndefined();
-        expect(individualCmd?.payload.color).toEqual({r: 55, g: 20, b: 145});
+        expect(individualCmd?.payload.color).toEqual({r: 46, g: 0, b: 165});
     });
 
     it("applies user-supplied color across a mixed RGB + tunable-white group without sending RGB to CT bulbs", async () => {
@@ -269,5 +270,251 @@ describe("Group Execution & Zigbee Traffic Optimization (§14.4)", () => {
         expect(report.individualCommandsSent).toBe(2);
         expect(report.zigbeeGroupCommandsSent).toBe(0);
         expect(transport.commands[0]?.payload.color).not.toEqual(transport.commands[1]?.payload.color);
+    });
+
+    it("commands every member individually and keeps their colours apart in the default mode", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(40, "Playroom", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room]);
+            const transport = new RecordingTransport();
+
+            const executor = new EffectExecutor({
+                zigbee: runtime.zigbee,
+                state: runtime.state,
+                config: DEFAULT_CONFIG,
+                stateStore: new LogicalStateStore(),
+                transport,
+                diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+            });
+
+            const report = await executor.execute(
+                room,
+                parseEffectRequest({
+                    effect: "prism",
+                    effect_color: [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]],
+                })!,
+                {randomFn: () => 0},
+            );
+
+            expect(report.individualCommandsSent).toBe(2);
+            expect(report.zigbeeGroupCommandsSent).toBe(0);
+            expect(transport.commands.map((command) => command.kind)).toEqual(["device", "device"]);
+
+            // Both bulbs would start on the palette's first colour, so the second one leaves it.
+            expect(transport.commands[0]?.payload.color).toBeDefined();
+            expect(transport.commands[1]?.payload.color).not.toEqual(transport.commands[0]?.payload.color);
+
+            // Then both take their first step, and neither copies what the other is showing.
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+            const firstStep = transport.commands[2];
+            const secondStep = transport.commands[3];
+            expect(firstStep?.targetId).toBe("0x01");
+            expect(secondStep?.targetId).toBe("0x02");
+            expect(firstStep?.payload.color).not.toEqual(transport.commands[1]?.payload.color);
+            expect(secondStep?.payload.color).not.toEqual(firstStep?.payload.color);
+
+            executor.cancelEffectCycle();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("opens an individual_distinct group on different colours under a shared strategy", async () => {
+        const hueA = createNewHueBulb("0x01", "Hue A");
+        const hueB = createNewHueBulb("0x02", "Hue B");
+        const room = createMockGroup(45, "Landed", [hueA, hueB]);
+        const runtime = createMockRuntime([hueA, hueB], [room]);
+        const transport = new RecordingTransport();
+
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({palette_selection: {strategy: "first"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(
+            room,
+            parseEffectRequest({
+                effect: "prism",
+                effect_color: [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]],
+            })!,
+            {randomFn: () => 0},
+        );
+
+        // `first` would hand every member red; the second one takes the next unused colour.
+        expect(transport.commands[0]?.payload.color).toEqual({r: 255, g: 0, b: 0});
+        expect(transport.commands[1]?.payload.color).toEqual({r: 0, g: 255, b: 0});
+
+        executor.cancelEffectCycle();
+    });
+
+    it("keeps ONE group command for a static effect in the default mode", async () => {
+        const hueA = createNewHueBulb("0x01", "Hue A");
+        const hueB = createNewHueBulb("0x02", "Hue B");
+        const room = createMockGroup(41, "Hall", [hueA, hueB]);
+        const runtime = createMockRuntime([hueA, hueB], [room]);
+        const transport = new RecordingTransport();
+
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: DEFAULT_CONFIG,
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const report = await executor.execute(room, parseEffectRequest({effect: "cosmos"})!, {
+            randomFn: () => 0,
+        });
+
+        expect(report.zigbeeGroupCommandsSent).toBe(1);
+        expect(report.individualCommandsSent).toBe(0);
+    });
+
+    it("keeps ONE group command for an animated palette in group_best mode", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(42, "Tree", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room]);
+            const transport = new RecordingTransport();
+
+            const executor = new EffectExecutor({
+                zigbee: runtime.zigbee,
+                state: runtime.state,
+                config: validateConfig({effect_group_mode: "group_best"}),
+                stateStore: new LogicalStateStore(),
+                transport,
+                diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+            });
+
+            const report = await executor.execute(room, parseEffectRequest({effect: "christmas"})!, {
+                randomFn: () => 0,
+            });
+
+            expect(report.zigbeeGroupCommandsSent).toBe(1);
+            expect(report.individualCommandsSent).toBe(0);
+
+            executor.cancelEffectCycle();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("sends the lowest common solution to a mixed group as one group command in group_common mode", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const ikea = createIkeaRgbBulb("0x02", "IKEA B", []);
+        const room = createMockGroup(43, "Mixed Room", [hue, ikea]);
+        const runtime = createMockRuntime([hue, ikea], [room]);
+        const transport = new RecordingTransport();
+
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                effect_group_mode: "group_common",
+                palette_selection: {strategy: "first"},
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const report = await executor.execute(room, parseEffectRequest({effect: "cosmos"})!, {
+            randomFn: () => 0,
+        });
+
+        // The Hue bulb gives up its native effect so the IKEA bulb can render the same command.
+        expect(report.resolvedPlans.map((plan) => plan.renderingStrategy)).toEqual(["basic_rgb", "basic_rgb"]);
+        expect(report.zigbeeGroupCommandsSent).toBe(1);
+        expect(report.individualCommandsSent).toBe(0);
+        expect(transport.commands[0]).toMatchObject({kind: "group", targetId: 43, targetName: "Mixed Room"});
+        expect(transport.commands[0]?.payload.effect).toBeUndefined();
+        expect(transport.commands[0]?.payload.color).toEqual({r: 46, g: 0, b: 165});
+    });
+
+    it("takes the group_common palette colour from effect_color", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(46, "Supplied", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room]);
+            const transport = new RecordingTransport();
+
+            const executor = new EffectExecutor({
+                zigbee: runtime.zigbee,
+                state: runtime.state,
+                config: validateConfig({
+                    effect_group_mode: "group_common",
+                    palette_selection: {strategy: "first"},
+                }),
+                stateStore: new LogicalStateStore(),
+                transport,
+                diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+            });
+
+            await executor.execute(
+                room,
+                parseEffectRequest({
+                    effect: "christmas",
+                    effect_color: [[10, 20, 30], [40, 50, 60]],
+                })!,
+                {randomFn: () => 0},
+            );
+
+            // The shared colour has to come from the supplied palette, not the effect's own.
+            expect(transport.commands[0]).toMatchObject({kind: "group", targetId: 46});
+            expect(transport.commands[0]?.payload.color).toEqual({r: 10, g: 20, b: 30});
+
+            executor.cancelEffectCycle();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("cycles a group_common palette with one group command per step", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(44, "Lockstep", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room]);
+            const transport = new RecordingTransport();
+
+            const executor = new EffectExecutor({
+                zigbee: runtime.zigbee,
+                state: runtime.state,
+                config: validateConfig({effect_group_mode: "group_common"}),
+                stateStore: new LogicalStateStore(),
+                transport,
+                diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+            });
+
+            await executor.execute(room, parseEffectRequest({effect: "christmas"})!, {randomFn: () => 0});
+            expect(transport.commands).toHaveLength(1);
+            expect(transport.commands[0]).toMatchObject({kind: "group", targetId: 44});
+
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+            expect(transport.commands).toHaveLength(2);
+            expect(transport.commands[1]).toMatchObject({kind: "group", targetId: 44});
+            expect(transport.commands[1]?.payload.color).toEqual({r: 0, g: 255, b: 0});
+
+            executor.cancelEffectCycle();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
     });
 });

@@ -1,8 +1,8 @@
-import {LIGHT_PROPERTY, LIGHT_STATES, STATE_TOLERANCES} from "../constants/index.js";
+import {LIGHT_PROPERTY, LIGHT_STATES, STATE_TOLERANCES} from "../../constants/index.js";
 import {colorsApproximatelyMatch, extractUserColor} from "../resolution/color.js";
-import type {PhysicalCommandPayload} from "../types/execution.js";
-import type {KeyValue} from "../types/z2m.js";
-import {isFiniteNumber} from "../utils/guards.js";
+import type {PhysicalCommandPayload} from "../../types/execution.js";
+import type {KeyValue} from "../../types/z2m.js";
+import {isFiniteNumber} from "../../utils/guards.js";
 
 export interface DeduplicationOutcome {
     readonly skipped: boolean;

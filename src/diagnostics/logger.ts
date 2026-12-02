@@ -12,7 +12,7 @@ const LOG_LEVEL_WEIGHT: Readonly<Record<LogLevel, number>> = {
 const STRATEGY_DISPLAY_LABELS: Readonly<Record<ResolvedEffectPlan["renderingStrategy"], string>> = {
     native: "native",
     native_substitution: "native substitution",
-    basic_rgb: "static RGB",
+    basic_rgb: "basic RGB",
     tunable_white: "tunable white",
     brightness_only: "brightness only",
     on_off: "on/off only",
@@ -39,6 +39,7 @@ export function formatExecutionReport(report: ExecutionReport, includeDebugDetai
         "Universal Effects:",
         `    Request: ${report.requestedEffect}`,
         `    Target: ${report.targetName} (${report.targetType})`,
+        ...(report.groupMode !== undefined ? [`    Group mode: ${report.groupMode}`] : []),
         "",
         "    Devices:",
     ];
@@ -55,7 +56,9 @@ export function formatExecutionReport(report: ExecutionReport, includeDebugDetai
             lines.push(`            Color: ${formattedColor}${sourceTag}`);
         }
         if (plan.unsupportedUserColor) {
-            lines.push("            Note: Explicit user color unsupported on device; using fallback");
+            // Not "using fallback": the native tier can also drop a colour while keeping its own
+            // command, so name the limitation instead of the remedy.
+            lines.push("            Note: Explicit user color not applied: this strategy cannot use it");
         }
         if (plan.selectedColorTemperatureMireds !== undefined) {
             lines.push(`            Color temperature: ${plan.selectedColorTemperatureMireds} mireds`);
@@ -224,7 +227,8 @@ export class DiagnosticLogger {
         this.info(
             `Resolved '${report.requestedEffect}' for '${report.targetName}': ` +
                 `devices=${report.resolvedPlans.length}, groupCmds=${report.zigbeeGroupCommandsSent}, ` +
-                `individualCmds=${report.individualCommandsSent}, deduplicated=${report.deduplicatedCount}`,
+                `individualCmds=${report.individualCommandsSent}, deduplicated=${report.deduplicatedCount}` +
+                (report.groupMode !== undefined ? `, mode=${report.groupMode}` : ""),
         );
     }
 }

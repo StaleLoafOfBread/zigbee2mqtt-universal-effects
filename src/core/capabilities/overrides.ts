@@ -1,6 +1,6 @@
-import {LEGACY_HUE_OVERRIDE} from "../constants/index.js";
-import type {CompatibilityOverrideRule} from "../types/capabilities.js";
-import type {DeviceOverrideConfig, UniversalEffectsConfig} from "../types/config.js";
+import {LEGACY_HUE_OVERRIDE} from "../../constants/index.js";
+import type {CompatibilityOverrideRule} from "../../types/capabilities.js";
+import type {DeviceOverrideConfig, UniversalEffectsConfig} from "../../types/config.js";
 import {isFirmwareAtLeast, isFirmwareBelow} from "./version.js";
 
 /**

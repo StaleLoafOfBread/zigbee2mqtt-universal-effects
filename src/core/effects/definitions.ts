@@ -2,8 +2,8 @@ import {
     ANIMATED_EFFECT_NAME_SET,
     NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET,
     UNIVERSAL_EFFECTS,
-} from "../constants/index.js";
-import type {AnimatedEffectName, EffectDefinition, UniversalEffectName} from "../types/effects.js";
+} from "../../constants/index.js";
+import type {AnimatedEffectName, EffectDefinition, UniversalEffectName} from "../../types/effects.js";
 import {EFFECT_PALETTES} from "./palettes.js";
 import {PREFERRED_SUBSTITUTIONS} from "./substitutions.js";
 
@@ -26,6 +26,13 @@ const EFFECT_DESCRIPTIONS: Readonly<Record<UniversalEffectName, string>> = {
     christmas: "Each bulb alternates between red and green on its own random schedule",
     halloween: "Each bulb cycles between slime green, purple, and orange",
     patriotic: "Each bulb cycles between red, white, and blue",
+    easter: "Each bulb cycles between violet, rose, yellow, and spring green",
+    juneteenth: "Each bulb cycles between red, amber, and green",
+    marine_corps: "Each bulb alternates between scarlet and gold",
+    new_years: "Each bulb cycles between gold, blue, rose, cyan, and violet",
+    st_patricks: "Each bulb cycles between two greens and gold",
+    thanksgiving: "Each bulb cycles between orange, amber, and red",
+    valentines: "Each bulb cycles between red, rose, and pink",
     prism: "Each bulb cycles through pure, fully saturated hues, or any palette supplied with the request",
 };
 

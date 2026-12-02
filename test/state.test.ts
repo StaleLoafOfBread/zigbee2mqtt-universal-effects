@@ -1,9 +1,9 @@
 import {describe, expect, it} from "vitest";
-import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
+import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
-import {resolveEffectForDevice} from "../src/resolution/resolver.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
+import {resolveEffectForDevice} from "../src/core/resolution/resolver.js";
 import {LogicalStateStore} from "../src/state/logical-state.js";
 import {
     normalizeMessageBeforePublish,
@@ -18,7 +18,7 @@ import {
     createTunableWhiteBulb,
 } from "./fixtures.js";
 
-describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
+describe("Logical Effect State Normalization", () => {
     const firstConfig = validateConfig({palette_selection: {strategy: "first"}});
 
     it("preserves logical requested effect 'cosmos' when legacy Hue reports physical 'candle'", () => {
@@ -49,7 +49,7 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
         expect(store.getDeviceState("0x01")?.physical_effect).toBe("candle");
     });
 
-    it("normalizes native effect, static RGB fallback, and color-temperature fallback states", () => {
+    it("normalizes native effect, basic RGB fallback, and color-temperature fallback states", () => {
         const newHue = createNewHueBulb("0x01", "New Hue");
         const ikea = createIkeaRgbBulb("0x02", "IKEA", []);
         const ct = createTunableWhiteBulb("0x03", "CT");
@@ -81,7 +81,7 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
         // Echoes confirm each distinct physical strategy.
         expect(reconcileStateReport("0x01", {state: "ON", effect: "cosmos"}, store, 1100).action).toBe("confirmed");
         expect(
-            reconcileStateReport("0x02", {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178}, store, 1100)
+            reconcileStateReport("0x02", {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178}, store, 1100)
                 .action,
         ).toBe("confirmed");
         expect(reconcileStateReport("0x03", {state: "ON", color_temp: 250, brightness: 114}, store, 1100).action).toBe(
@@ -148,6 +148,106 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
         expect(outgoing.effect).toBe("cosmos");
     });
 
+    it("keeps a palette effect when a bulb turned on from off reports a stop value", () => {
+        const newHue = createNewHueBulb("0x01", "New Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "christmas"})!,
+            discoverDeviceCapabilities(newHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        // A palette request stops any running effect, so the command itself carries a stop value.
+        expect(plan.plan.renderingStrategy).toBe("basic_rgb");
+        expect(plan.plan.payload.effect).toBe("stop_hue_effect");
+
+        const store = new LogicalStateStore();
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+
+        // A bulb that was off republishes its whole state when the request turns it on, including
+        // that stop value as 'none'. Long after the echo window it still must not read as the user
+        // leaving the effect: a plain-colour palette has no physical effect to report.
+        const report = {state: "ON", effect: "none", color: {x: 0.17, y: 0.75}, brightness: 190};
+        const reconciled = reconcileStateReport("0x01", report, store, 21_000);
+        expect(reconciled.action).toBe("kept");
+        expect(reconciled.state.requested_effect).toBe("christmas");
+
+        // Home Assistant therefore keeps showing 'christmas' instead of 'none'.
+        const outgoing: Record<string, unknown> = {...report};
+        expect(normalizeMessageBeforePublish(newHue, outgoing, store, DEFAULT_CONFIG)).toBe(true);
+        expect(outgoing.effect).toBe("christmas");
+    });
+
+    it("keeps a palette effect when the bulb repeats its off state while the on command is in flight", () => {
+        const newHue = createNewHueBulb("0x01", "New Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "christmas"})!,
+            discoverDeviceCapabilities(newHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        const store = new LogicalStateStore();
+
+        // The bulb reported itself off before the request arrived, so its off state is known.
+        reconcileStateReport("0x01", {state: "OFF"}, store, 500);
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+
+        // A report produced before that request can still land afterwards and repeat the off state.
+        const staleOff = reconcileStateReport("0x01", {state: "OFF"}, store, 1400);
+        expect(staleOff.action).toBe("kept");
+        expect(staleOff.state.requested_effect).toBe("christmas");
+
+        // The palette's plain-colour report that follows must still keep the label.
+        const report = {state: "ON", effect: "none", color: {x: 0.7, y: 0.3}, brightness: 254};
+        const reconciled = reconcileStateReport("0x01", report, store, 21_000);
+        expect(reconciled.action).toBe("kept");
+        expect(reconciled.state.requested_effect).toBe("christmas");
+
+        const outgoing: Record<string, unknown> = {...report};
+        expect(normalizeMessageBeforePublish(newHue, outgoing, store, DEFAULT_CONFIG)).toBe(true);
+        expect(outgoing.effect).toBe("christmas");
+    });
+
+    it("clears when the bulb reports off after the command has settled", () => {
+        const newHue = createNewHueBulb("0x01", "New Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "christmas"})!,
+            discoverDeviceCapabilities(newHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        const store = new LogicalStateStore();
+        reconcileStateReport("0x01", {state: "OFF"}, store, 500);
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+
+        // Someone switching the bulb off long after the command is the user leaving the effect, even
+        // though the bulb was known to be off when the command was sent.
+        const turnedOff = reconcileStateReport("0x01", {state: "OFF"}, store, 60_000);
+        expect(turnedOff.action).toBe("cleared");
+        expect(turnedOff.state.requested_effect).toBeNull();
+    });
+
+    it("clears when the bulb reports off without a known power state", () => {
+        const newHue = createNewHueBulb("0x01", "New Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "christmas"})!,
+            discoverDeviceCapabilities(newHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        const store = new LogicalStateStore();
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+
+        // Nothing has reported this device's on/off state yet, so the off report cannot be shown to
+        // be a stale echo and is taken as the user leaving the effect.
+        const turnedOff = reconcileStateReport("0x01", {state: "OFF"}, store, 1400);
+        expect(turnedOff.action).toBe("cleared");
+        expect(turnedOff.state.requested_effect).toBeNull();
+    });
+
     it("clears when a comparable external color change contradicts the effect", () => {
         const ikea = createIkeaRgbBulb("0x02", "IKEA", []);
         const plan = resolveEffectForDevice(
@@ -161,7 +261,7 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
         store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
         const echo = reconcileStateReport(
             "0x02",
-            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
+            {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178},
             store,
             1100,
         );
@@ -184,7 +284,7 @@ describe("Logical Effect State Normalization (§9.8 & §14.5)", () => {
 
         const store = new LogicalStateStore();
         store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
-        reconcileStateReport("0x02", {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178}, store, 1100);
+        reconcileStateReport("0x02", {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178}, store, 1100);
 
         // Manual color change clears logical effect.
         const manualColor = reconcileManualCommand("0x02", {color: {r: 0, g: 255, b: 0}}, store, 2000);

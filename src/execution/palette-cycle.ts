@@ -1,6 +1,6 @@
 import {EFFECT_CYCLE_TIMING, EFFECT_SPEED_LIMITS, NEUTRAL_WHITE_RGB} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
-import {colorsApproximatelyMatch, rgbTupleToNormalizedColor} from "../resolution/color.js";
+import {colorsApproximatelyMatch, rgbTupleToNormalizedColor} from "../core/resolution/color.js";
 import type {AnimatedEffectName, EffectMode, NormalizedColor, RgbTuple} from "../types/effects.js";
 
 /**
@@ -9,6 +9,18 @@ import type {AnimatedEffectName, EffectMode, NormalizedColor, RgbTuple} from "..
  */
 export type PaletteCycleTickHandler = (color: NormalizedColor, transitionSeconds: number) => Promise<void>;
 
+/**
+ * Chooses the palette index a step moves to. Injected so a group request can coordinate its members
+ * and keep every bulb from landing on the same colour; defaults to `pickNextCycleIndex`.
+ */
+export type PaletteCycleIndexPicker = (
+    palette: readonly NormalizedColor[],
+    currentIndex: number,
+    colorsInUse: readonly NormalizedColor[],
+    mode: EffectMode,
+    randomFn: () => number,
+) => number;
+
 export interface PaletteCycleStartOptions {
     readonly deviceId: string;
     readonly effectName: AnimatedEffectName;
@@ -16,8 +28,15 @@ export interface PaletteCycleStartOptions {
     readonly initialColor?: NormalizedColor;
     readonly mode?: EffectMode;
     readonly speed?: number;
+    /**
+     * Every colour the group is currently showing, including this bulb, read fresh on each step.
+     * `random` counts how many entries show each palette colour and picks the least-used one. Omit
+     * it for a cycle that runs alone; the scheduler then counts only the colour it is showing.
+     */
+    readonly colorsInUse?: () => readonly NormalizedColor[];
     readonly onTick: PaletteCycleTickHandler;
     readonly randomFn?: () => number;
+    readonly nextIndexPicker?: PaletteCycleIndexPicker;
 }
 
 interface ActivePaletteCycle {
@@ -26,8 +45,11 @@ interface ActivePaletteCycle {
     readonly palette: readonly NormalizedColor[];
     readonly mode: EffectMode;
     readonly speedFactor: number;
+    readonly minuteDwellMs?: number;
     readonly onTick: PaletteCycleTickHandler;
     readonly randomFn: () => number;
+    readonly nextIndexPicker: PaletteCycleIndexPicker;
+    readonly colorsInUse?: () => readonly NormalizedColor[];
     currentIndex: number;
     timer?: ReturnType<typeof setTimeout>;
 }
@@ -45,8 +67,25 @@ function pickIndex(count: number, randomFn: () => number): number {
 }
 
 /**
+ * How many of `colorsInUse` currently show each palette entry, indexed like the palette. Matching
+ * is approximate, so a reported colour a few steps off still counts for the palette colour it is
+ * rendering.
+ */
+export function countPaletteUsage(
+    paletteColors: readonly NormalizedColor[],
+    colorsInUse: readonly NormalizedColor[],
+): number[] {
+    return paletteColors.map(
+        (paletteColor) =>
+            colorsInUse.filter((shownColor) => colorsApproximatelyMatch(shownColor, paletteColor)).length,
+    );
+}
+
+/**
  * Converts the Hue-style 0-1 `effect_speed` into a timing multiplier: 0 runs at a quarter speed
- * (longest dwell), 0.5 keeps the default timing, 1 runs four times faster.
+ * (longest dwell), 0.5 keeps the default timing, 1 runs four times faster. Anything above 1 leaves
+ * the Hue scale for a literal minute dwell, so the factor stops at the fastest one and never shrinks
+ * the fade to nothing.
  */
 export function resolveCycleSpeedFactor(speed: number | undefined): number {
     const clamped = Math.min(
@@ -54,6 +93,19 @@ export function resolveCycleSpeedFactor(speed: number | undefined): number {
         Math.max(EFFECT_SPEED_LIMITS.MIN, speed ?? EFFECT_SPEED_LIMITS.DEFAULT),
     );
     return Math.pow(16, clamped - 0.5);
+}
+
+/**
+ * Above 1, `effect_speed` stops scaling the default schedule and becomes the dwell itself, in
+ * minutes, so an automation can ask for one palette step every 2 minutes instead of a random draw.
+ * At or below 1 the default random dwell applies and this returns `undefined`.
+ */
+export function resolveMinuteDwellMs(speed: number | undefined): number | undefined {
+    if (speed === undefined || speed <= EFFECT_SPEED_LIMITS.MAX) {
+        return undefined;
+    }
+    const minutes = Math.min(EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX, speed);
+    return Math.round(minutes * EFFECT_CYCLE_TIMING.MILLISECONDS_PER_MINUTE);
 }
 
 /** Normalizes a palette once for scheduling; an empty palette falls back to neutral white. */
@@ -87,13 +139,17 @@ export function pickInitialCycleIndex(
 }
 
 /**
- * Picks the next palette index. `random` chooses any palette colour other than the one the bulb is
- * showing, so a two-colour palette alternates and a longer one can reach every colour; `sequence`
- * walks the palette in order and wraps around.
+ * Picks the next palette index. `sequence` walks the palette in order and wraps around. `random`
+ * shows the palette colour the fewest entries in `colorsInUse` are currently showing, so the room
+ * spreads across the palette right now rather than following a history; ties are broken randomly,
+ * and a colour nobody shows beats one another bulb already has. `colorsInUse` is a snapshot of the
+ * room that includes this bulb. The colour already showing is never a candidate, because repeating
+ * it would be no visible change.
  */
 export function pickNextCycleIndex(
     paletteColors: readonly NormalizedColor[],
     currentIndex: number,
+    colorsInUse: readonly NormalizedColor[],
     mode: EffectMode,
     randomFn: () => number = Math.random,
 ): number {
@@ -106,14 +162,19 @@ export function pickNextCycleIndex(
     }
 
     const currentColor = paletteColors[currentIndex]!;
-    const alternatives: number[] = [];
-    paletteColors.forEach((candidate, index) => {
-        if (!colorsApproximatelyMatch(candidate, currentColor)) {
-            alternatives.push(index);
-        }
-    });
+    // A palette may name the same colour twice; both entries light the bulb identically, so neither
+    // is a candidate while that colour is showing.
+    const candidates = paletteColors
+        .map((_, index) => index)
+        .filter((index) => !colorsApproximatelyMatch(paletteColors[index]!, currentColor));
+    if (candidates.length === 0) {
+        return currentIndex;
+    }
 
-    return alternatives.length > 0 ? alternatives[pickIndex(alternatives.length, randomFn)]! : currentIndex;
+    const usage = countPaletteUsage(paletteColors, colorsInUse);
+    const leastUsed = Math.min(...candidates.map((index) => usage[index] ?? 0));
+    const balanced = candidates.filter((index) => (usage[index] ?? 0) === leastUsed);
+    return balanced[pickIndex(balanced.length, randomFn)]!;
 }
 
 /**
@@ -122,10 +183,11 @@ export function pickNextCycleIndex(
  *
  * Each device holds at most one cycle. A cycle moves to its next colour after a random dwell, hands
  * the colour to the executor, then arms the next dwell. `effect_speed` (0-1, like the Hue input)
- * scales both the dwell and the fade, and `effect_mode` chooses between random and sequential
- * colour order. Timers are unref'd so a pending 30-minute step can never hold Zigbee2MQTT open
+ * scales both the dwell and the fade; above 1 it is the dwell itself, in minutes, and the fade stays
+ * at its fastest. `effect_mode` chooses between random and sequential colour order. Timers are unref'd so a pending 30-minute step can never hold Zigbee2MQTT open
  * during shutdown, and a failing step is logged and retried on the next dwell instead of escaping
- * the timer callback.
+ * the timer callback. A failed step does not advance the cycle: the bulb is still showing its old
+ * colour, so the next step picks from there and the failed colour never counts as room occupancy.
  */
 export class PaletteCycleScheduler {
     private readonly cycles = new Map<string, ActivePaletteCycle>();
@@ -149,15 +211,20 @@ export class PaletteCycleScheduler {
 
         const randomFn = options.randomFn ?? Math.random;
         const paletteColors = normalizeCyclePalette(options.palette);
+        const initialIndex = pickInitialCycleIndex(paletteColors, options.initialColor, randomFn);
+
         const cycle: ActivePaletteCycle = {
             deviceId: options.deviceId,
             effectName: options.effectName,
             palette: paletteColors,
             mode: options.mode ?? "random",
             speedFactor: resolveCycleSpeedFactor(options.speed),
+            minuteDwellMs: resolveMinuteDwellMs(options.speed),
             onTick: options.onTick,
             randomFn,
-            currentIndex: pickInitialCycleIndex(paletteColors, options.initialColor, randomFn),
+            nextIndexPicker: options.nextIndexPicker ?? pickNextCycleIndex,
+            colorsInUse: options.colorsInUse,
+            currentIndex: initialIndex,
         };
         this.cycles.set(options.deviceId, cycle);
         this.arm(cycle);
@@ -184,13 +251,15 @@ export class PaletteCycleScheduler {
     }
 
     private arm(cycle: ActivePaletteCycle): void {
-        const dwellMs = Math.round(
-            randomBetween(
-                EFFECT_CYCLE_TIMING.MIN_DWELL_MS,
-                EFFECT_CYCLE_TIMING.MAX_DWELL_MS,
-                cycle.randomFn,
-            ) / cycle.speedFactor,
-        );
+        const dwellMs =
+            cycle.minuteDwellMs ??
+            Math.round(
+                randomBetween(
+                    EFFECT_CYCLE_TIMING.MIN_DWELL_MS,
+                    EFFECT_CYCLE_TIMING.MAX_DWELL_MS,
+                    cycle.randomFn,
+                ) / cycle.speedFactor,
+            );
         const timer = setTimeout(() => {
             void this.advance(cycle);
         }, dwellMs);
@@ -206,14 +275,19 @@ export class PaletteCycleScheduler {
         }
 
         // Re-pick from the whole palette every step: swapping between two stored colours would trap
-        // a three-colour palette in a two-colour loop and never show the third colour.
-        cycle.currentIndex = pickNextCycleIndex(
+        // a three-colour palette in a two-colour loop and never show the third colour. `random`
+        // counts the room as it is right now, so the group's live colours are read here; a colour
+        // another member just moved to is already reflected, and a cycle running alone counts only
+        // the colour it is showing.
+        const colorsInUse = [...(cycle.colorsInUse?.() ?? []), cycle.palette[cycle.currentIndex]!];
+        const nextIndex = cycle.nextIndexPicker(
             cycle.palette,
             cycle.currentIndex,
+            colorsInUse,
             cycle.mode,
             cycle.randomFn,
         );
-        const color = cycle.palette[cycle.currentIndex]!;
+        const color = cycle.palette[nextIndex]!;
         const transitionSeconds = Math.round(
             randomBetween(
                 EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
@@ -222,9 +296,13 @@ export class PaletteCycleScheduler {
             ) / cycle.speedFactor,
         );
 
+        let applied = true;
         try {
             await cycle.onTick(color, transitionSeconds);
         } catch (error) {
+            // The bulb never took the new colour, so the cycle must stay on the one it is still
+            // showing. Advancing here would make the next pick think the failed colour is current.
+            applied = false;
             const reason = error instanceof Error ? error.message : String(error);
             this.diagnostics.error(
                 `Palette cycle (${cycle.effectName}) step failed for '${cycle.deviceId}': ${reason}`,
@@ -233,6 +311,9 @@ export class PaletteCycleScheduler {
 
         if (this.cycles.get(cycle.deviceId) !== cycle) {
             return;
+        }
+        if (applied) {
+            cycle.currentIndex = nextIndex;
         }
         this.arm(cycle);
     }

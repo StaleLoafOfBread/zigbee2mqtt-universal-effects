@@ -1,6 +1,7 @@
+import {HUE_BRIGHTNESS_RESTORE_WINDOW_MS} from "../constants/index.js";
 import type {UniversalEffectName} from "../types/effects.js";
 import type {PhysicalCommandPayload, ResolvedEffectPlan} from "../types/execution.js";
-import type {LogicalEffectState, PendingCommandRecord} from "../types/state.js";
+import type {DeferredBrightnessRestore, LogicalEffectState, PendingCommandRecord} from "../types/state.js";
 
 /**
  * Single builder for logical state records so every transition starts from the same shape
@@ -39,7 +40,9 @@ export class LogicalStateStore {
     private readonly deviceStates = new Map<string, LogicalEffectState>();
     private readonly pendingCommands = new Map<string, PendingCommandRecord>();
     private readonly availability = new Map<string, boolean>();
+    private readonly reportedPower = new Map<string, boolean>();
     private readonly inFlightInternalCommands = new Map<string, number>();
+    private readonly deferredBrightnessRestores = new Map<string, DeferredBrightnessRestore>();
 
     public getDeviceState(deviceId: string): LogicalEffectState | undefined {
         return this.deviceStates.get(deviceId);
@@ -57,12 +60,25 @@ export class LogicalStateStore {
         return this.availability.get(deviceId) ?? true;
     }
 
+    /**
+     * Records the on/off state a device last reported. A report that repeats an off state the device
+     * already had was produced before a command that turns it on, so it cannot be the user switching
+     * the light off.
+     */
+    public setReportedPowerState(deviceId: string, isOn: boolean): void {
+        this.reportedPower.set(deviceId, isOn);
+    }
+
+    public getReportedPowerState(deviceId: string): boolean | undefined {
+        return this.reportedPower.get(deviceId);
+    }
+
     public setDeviceAvailability(deviceId: string, available: boolean, now: number = Date.now()): LogicalEffectState {
         this.availability.set(deviceId, available);
         const existing = this.deviceStates.get(deviceId);
 
         if (!available) {
-            // Plan §9.7: When a device becomes unavailable, do not report it as actively executing an effect.
+            // When a device becomes unavailable, do not report it as actively executing an effect.
             this.pendingCommands.delete(deviceId);
             const cleared = createEmptyState(deviceId, false, now, {
                 physical_effect: existing?.physical_effect ?? null,
@@ -190,17 +206,50 @@ export class LogicalStateStore {
         return next;
     }
 
+    /** Queues the brightness a Hue effect request asked for until the bulb reports the effect. */
+    public setDeferredBrightnessRestore(record: DeferredBrightnessRestore): void {
+        this.deferredBrightnessRestores.set(record.deviceId, record);
+    }
+
+    /**
+     * Returns and consumes the queued brightness, dropping an entry whose report never arrived
+     * within `HUE_BRIGHTNESS_RESTORE_WINDOW_MS`.
+     */
+    public takeDeferredBrightnessRestore(
+        deviceId: string,
+        now: number = Date.now(),
+    ): DeferredBrightnessRestore | undefined {
+        const pending = this.deferredBrightnessRestores.get(deviceId);
+        if (!pending) {
+            return undefined;
+        }
+        this.deferredBrightnessRestores.delete(deviceId);
+        return now - pending.requestedAt <= HUE_BRIGHTNESS_RESTORE_WINDOW_MS ? pending : undefined;
+    }
+
+    public clearDeferredBrightnessRestore(deviceId?: string): void {
+        if (deviceId === undefined) {
+            this.deferredBrightnessRestores.clear();
+            return;
+        }
+        this.deferredBrightnessRestores.delete(deviceId);
+    }
+
     public removeDevice(deviceId: string): void {
         this.deviceStates.delete(deviceId);
         this.pendingCommands.delete(deviceId);
         this.availability.delete(deviceId);
+        this.reportedPower.delete(deviceId);
+        this.deferredBrightnessRestores.delete(deviceId);
     }
 
     public reset(): void {
         this.deviceStates.clear();
         this.pendingCommands.clear();
         this.availability.clear();
+        this.reportedPower.clear();
         this.inFlightInternalCommands.clear();
+        this.deferredBrightnessRestores.clear();
     }
 
     /**

@@ -2,12 +2,13 @@ import {
     EXPOSE_NAMES,
     EXPOSE_TYPES,
     NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET,
+    STOP_EFFECT_VALUE_SET,
     USER_OVERRIDE_ID_PREFIX,
     ZIGBEE_LIMITS,
-} from "../constants/index.js";
-import type {ColorMode, ColorTempRange, CompatibilityOverrideRule, DeviceCapabilities} from "../types/capabilities.js";
-import type {DeviceOverrideConfig, UniversalEffectsConfig} from "../types/config.js";
-import type {Z2MDevice, Z2MExpose, Z2MGroup} from "../types/z2m.js";
+} from "../../constants/index.js";
+import type {ColorMode, ColorTempRange, CompatibilityOverrideRule, DeviceCapabilities} from "../../types/capabilities.js";
+import type {DeviceOverrideConfig, UniversalEffectsConfig} from "../../types/config.js";
+import type {Z2MDevice, Z2MExpose, Z2MGroup} from "../../types/z2m.js";
 import type {DeviceIdentityForOverride} from "./overrides.js";
 import {findMatchingCompatibilityOverrides, getUserDeviceOverride} from "./overrides.js";
 
@@ -269,6 +270,10 @@ export function discoverDeviceCapabilities(
     const colorModifiableEffects = supportsColor
         ? supportedNativeEffects.filter((effect) => {
               if (NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET.has(effect)) {
+                  return false;
+              }
+              // Stop values are commands, not effects to tint.
+              if (STOP_EFFECT_VALUE_SET.has(effect)) {
                   return false;
               }
               return overrides.colorModifiableEffects ? overrides.colorModifiableEffects.has(effect) : true;

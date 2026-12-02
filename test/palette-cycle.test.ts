@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {validateConfig} from "../src/config/validation.js";
 import {EFFECT_CYCLE_TIMING, EFFECT_SPEED_LIMITS} from "../src/constants/index.js";
 import {DiagnosticLogger} from "../src/diagnostics/logger.js";
-import {EFFECT_DEFINITIONS} from "../src/effects/definitions.js";
+import {EFFECT_DEFINITIONS} from "../src/core/effects/definitions.js";
 import {EffectExecutor} from "../src/execution/executor.js";
 import {
     normalizeCyclePalette,
@@ -11,7 +11,7 @@ import {
     pickNextCycleIndex,
     resolveCycleSpeedFactor,
 } from "../src/execution/palette-cycle.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
 import {LogicalStateStore} from "../src/state/logical-state.js";
 import {reconcileStateReport} from "../src/state/normalization.js";
 import type {NormalizedColor, RgbTuple} from "../src/types/effects.js";
@@ -79,19 +79,50 @@ describe("Animated palette effects", () => {
 
             for (const value of [0, 0.17, 0.5, 0.83, 0.999]) {
                 for (let index = 0; index < palette.length; index += 1) {
-                    const nextIndex = pickNextCycleIndex(palette, index, "random", () => value);
+                    const nextIndex = pickNextCycleIndex(palette, index, [], "random", () => value);
                     expect(palette[nextIndex]).not.toEqual(palette[index]);
                 }
             }
         }
     });
 
+    it("random mode picks the colour fewest bulbs in the room show and breaks ties randomly", () => {
+        const palette = normalizeCyclePalette(EFFECT_DEFINITIONS.halloween.palette);
+        const green = palette[0]!;
+        const purple = palette[1]!;
+        const orange = palette[2]!;
+
+        // One other bulb shows purple and this one shows green, so orange is the only colour left.
+        expect(pickNextCycleIndex(palette, 0, [green, purple], "random", ZERO_RANDOM)).toBe(2);
+        expect(pickNextCycleIndex(palette, 0, [green, purple], "random", () => 0.99)).toBe(2);
+
+        // Purple and orange are equally unused: the tie is broken randomly between them.
+        expect(pickNextCycleIndex(palette, 0, [green], "random", ZERO_RANDOM)).toBe(1);
+        expect(pickNextCycleIndex(palette, 0, [green], "random", () => 0.99)).toBe(2);
+
+        // The colour already showing is never a candidate, even when another bulb shows it too.
+        expect(pickNextCycleIndex(palette, 1, [purple, orange], "random", ZERO_RANDOM)).toBe(0);
+    });
+
+    it("follows the room's current colours, not their history", () => {
+        const red = normalizedColor([255, 0, 0]);
+        const white = normalizedColor([255, 255, 255]);
+        const blue = normalizedColor([0, 0, 255]);
+        const palette = [red, white, blue];
+
+        // The room is red, white, blue, red. The blue bulb steps: white and blue are tied for
+        // rarest, but this bulb is already blue, so white wins whatever the dice say.
+        const room = [red, white, blue, red];
+        expect(pickNextCycleIndex(palette, 2, room, "random", ZERO_RANDOM)).toBe(1);
+        expect(pickNextCycleIndex(palette, 2, room, "random", () => 0.99)).toBe(1);
+    });
+
     it("sequence mode walks the palette in order and wraps", () => {
         const palette = normalizeCyclePalette(EFFECT_DEFINITIONS.halloween.palette);
 
-        expect(pickNextCycleIndex(palette, 0, "sequence")).toBe(1);
-        expect(pickNextCycleIndex(palette, 1, "sequence")).toBe(2);
-        expect(pickNextCycleIndex(palette, 2, "sequence")).toBe(0);
+        expect(pickNextCycleIndex(palette, 0, [], "sequence")).toBe(1);
+        expect(pickNextCycleIndex(palette, 1, [], "sequence")).toBe(2);
+        expect(pickNextCycleIndex(palette, 2, [], "sequence")).toBe(0);
     });
 
     it("cycles colour after each dwell, fades over a 15-30s transition, and stops when cancelled", async () => {
@@ -192,6 +223,40 @@ describe("Animated palette effects", () => {
         scheduler.cancelAll();
     });
 
+    it("treats effect_speed above 1 as the dwell in minutes", async () => {
+        const runtime = createMockRuntime([]);
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(runtime.logger, "error"));
+        const ticks: Array<{color: NormalizedColor; transitionSeconds: number}> = [];
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "christmas",
+            palette: EFFECT_DEFINITIONS.christmas.palette,
+            initialColor: CHRISTMAS_RED,
+            mode: "sequence",
+            speed: 2,
+            randomFn: ZERO_RANDOM,
+            onTick: async (color, transitionSeconds) => {
+                ticks.push({color, transitionSeconds});
+            },
+        });
+
+        // Above 1 the value is the dwell itself, not a draw off the default schedule.
+        await vi.advanceTimersByTimeAsync(2 * EFFECT_CYCLE_TIMING.MILLISECONDS_PER_MINUTE - 1);
+        expect(ticks).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ticks[0]!.color).toEqual(CHRISTMAS_GREEN);
+        // The fade keeps the fastest Hue-scale timing instead of shrinking toward zero.
+        expect(ticks[0]!.transitionSeconds).toBe(
+            Math.round(
+                EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS /
+                    resolveCycleSpeedFactor(EFFECT_SPEED_LIMITS.MAX),
+            ),
+        );
+
+        scheduler.cancelAll();
+    });
+
     it("keeps a previous step's failure from stopping the cycle", async () => {
         const runtime = createMockRuntime([]);
         const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(runtime.logger, "error"));
@@ -219,6 +284,71 @@ describe("Animated palette effects", () => {
         scheduler.cancelAll();
     });
 
+    it("stays on the old colour when a per-bulb step fails and does not count the attempt", async () => {
+        const bulb = createIkeaRgbBulb("0x01", "Porch Light", []);
+        const runtime = createMockRuntime([bulb]);
+        const transport = new RecordingTransport();
+        const executor = createExecutor(runtime, transport);
+        const palette = EFFECT_DEFINITIONS.halloween.palette.map(payloadColor);
+        const green = palette[0]!;
+        const purple = palette[1]!;
+
+        await executor.execute(bulb, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM});
+        expect(transport.commands[0]!.payload.color).toEqual(green);
+
+        transport.failForTargets.add("0x01");
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        // The failed purple step sent nothing, so the bulb is still green.
+        expect(transport.commands).toHaveLength(1);
+
+        transport.failForTargets.clear();
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        // Purple is tried again. If the cycle had advanced past the failure it would now pick
+        // orange, and if the attempt had counted as occupancy purple would also look taken.
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.color).toEqual(purple);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("stays on the old colour when a group step fails and retries it", async () => {
+        const hueA = createNewHueBulb("0x01", "Hue A");
+        const hueB = createNewHueBulb("0x02", "Hue B");
+        const room = createMockGroup(10, "Stairwell", [hueA, hueB]);
+        const runtime = createMockRuntime([hueA, hueB], [room]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                effect_group_mode: "group_common",
+                palette_selection: {strategy: "first"},
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+        const palette = EFFECT_DEFINITIONS.christmas.palette.map(payloadColor);
+        const red = palette[0]!;
+        const green = palette[1]!;
+
+        await executor.execute(room, parseEffectRequest({effect: "christmas"})!, {randomFn: ZERO_RANDOM});
+        expect(transport.commands).toHaveLength(1);
+        expect(transport.commands[0]!.payload.color).toEqual(red);
+
+        transport.failForTargets.add(room.ID);
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands).toHaveLength(1);
+
+        transport.failForTargets.clear();
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        // The group is still red, so the failed green step is retried instead of wrapping to red.
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.color).toEqual(green);
+
+        executor.cancelEffectCycle();
+    });
+
     it("sends a colour step for a christmas request and keeps repeating it", async () => {
         const bulb = createIkeaRgbBulb("0x01", "Tree Bulb", []);
         const runtime = createMockRuntime([bulb]);
@@ -239,7 +369,7 @@ describe("Animated palette effects", () => {
         expect(report.individualCommandsSent).toBe(1);
         expect(transport.commands[0]!.payload).toEqual({
             state: "ON",
-            color: {r: 220, g: 30, b: 30},
+            color: {r: 255, g: 0, b: 0},
             brightness: 254,
         });
 
@@ -247,7 +377,7 @@ describe("Animated palette effects", () => {
         expect(transport.commands).toHaveLength(2);
         expect(transport.commands[1]!.payload).toEqual({
             state: "ON",
-            color: {r: 0, g: 140, b: 60},
+            color: {r: 0, g: 255, b: 0},
             brightness: 254,
             transition: EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
         });
@@ -345,7 +475,7 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
-    it("accepts a brightness override for prism, static or native", async () => {
+    it("accepts a brightness override for prism on RGB and Hue bulbs", async () => {
         const ikea = createIkeaRgbBulb("0x01", "IKEA Lamp", []);
         const ikeaRuntime = createMockRuntime([ikea]);
         const ikeaTransport = new RecordingTransport();
@@ -365,8 +495,24 @@ describe("Animated palette effects", () => {
         await hueExecutor.execute(hue, parseEffectRequest({effect: "prism", brightness_pct: 40})!, {
             randomFn: ZERO_RANDOM,
         });
-        expect(hueTransport.commands[0]!.payload.effect).toBe("prism");
-        expect(hueTransport.commands[0]!.payload.brightness).toBe(102);
+        // Prism is a plain colour cycle on Hue too, so its brightness rides along with the colour
+        // instead of needing the deferred follow-up an activating native effect requires.
+        expect(hueTransport.commands[0]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_hue_effect",
+            color: {r: 255, g: 0, b: 0},
+            brightness: 102,
+        });
+
+        // Every cycle step keeps the override.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(hueTransport.commands[1]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_hue_effect",
+            color: {r: 255, g: 128, b: 0},
+            brightness: 102,
+            transition: EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
+        });
         hueExecutor.cancelEffectCycle();
     });
 
@@ -442,7 +588,7 @@ describe("Animated palette effects", () => {
 
     it("clamps effect_speed to its bounds", () => {
         expect(parseEffectRequest({effect: "prism", effect_speed: 100})!.effectSpeed).toBe(
-            EFFECT_SPEED_LIMITS.MAX,
+            EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX,
         );
         expect(parseEffectRequest({effect: "prism", effect_speed: -1})!.effectSpeed).toBe(
             EFFECT_SPEED_LIMITS.MIN,
@@ -476,7 +622,7 @@ describe("Animated palette effects", () => {
         ).toBe(true);
     });
 
-    it("keeps a current Hue bulb's native prism effect running while cycling the palette", async () => {
+    it("renders prism as a plain colour cycle on Hue, stopping any running effect first", async () => {
         const hue = createNewHueBulb("0x01", "Hue Lamp");
         const runtime = createMockRuntime([hue]);
         const transport = new RecordingTransport();
@@ -485,10 +631,12 @@ describe("Animated palette effects", () => {
         const report = await executor.execute(hue, parseEffectRequest({effect: "prism"})!, {
             randomFn: ZERO_RANDOM,
         });
-        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("native");
+        // A native effect would supply its own colours and timing, so prism never activates one.
+        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("basic_rgb");
+        expect(report.resolvedPlans[0]!.physicalEffect).toBeNull();
         expect(transport.commands[0]!.payload).toEqual({
             state: "ON",
-            effect: "prism",
+            effect: "stop_hue_effect",
             color: {r: 255, g: 0, b: 0},
             brightness: 254,
         });
@@ -496,7 +644,7 @@ describe("Animated palette effects", () => {
         await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
         expect(transport.commands[1]!.payload).toEqual({
             state: "ON",
-            effect: "prism",
+            effect: "stop_hue_effect",
             color: {r: 255, g: 128, b: 0},
             brightness: 254,
             transition: EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
@@ -505,7 +653,31 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
-    it("forwards effect_speed to Hue's native effect input", async () => {
+    it("defers an explicit brightness for a native Hue effect and sends it once", async () => {
+        const hue = createNewHueBulb("0x01", "Hue Lamp");
+        const runtime = createMockRuntime([hue]);
+        const transport = new RecordingTransport();
+        const executor = createExecutor(runtime, transport);
+
+        await executor.execute(hue, parseEffectRequest({effect: "sunbeam", brightness_pct: 40})!, {
+            randomFn: ZERO_RANDOM,
+        });
+        // Activating the native effect resets brightness, so the effect goes out without it.
+        expect(transport.commands[0]!.payload.brightness).toBeUndefined();
+        expect(transport.commands[0]!.payload.effect).toBe("sunbeam");
+
+        // The bulb's first report still shows the reset level: one follow-up restores the request.
+        await executor.flushDeferredBrightness(hue.ieeeAddr, {state: "ON", brightness: 254, effect: "sunbeam"});
+        expect(transport.commands[1]!.payload).toEqual({state: "ON", brightness: 102});
+
+        // The queue is consumed by that send, so a confirmed report sends nothing more.
+        await executor.flushDeferredBrightness(hue.ieeeAddr, {state: "ON", brightness: 102, effect: "sunbeam"});
+        expect(transport.commands).toHaveLength(2);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("scales prism's own schedule with effect_speed without sending it to the bulb", async () => {
         const hue = createNewHueBulb("0x01", "Hue Lamp");
         const runtime = createMockRuntime([hue]);
         const transport = new RecordingTransport();
@@ -515,47 +687,43 @@ describe("Animated palette effects", () => {
             randomFn: ZERO_RANDOM,
         });
 
-        expect(transport.commands[0]!.payload).toEqual({
-            state: "ON",
-            effect: "prism",
-            color: {r: 255, g: 0, b: 0},
-            brightness: 254,
-            effect_speed: 0.8,
-        });
+        expect(transport.commands[0]!.payload.effect_speed).toBeUndefined();
+        expect(transport.commands[0]!.payload.effect).toBe("stop_hue_effect");
 
-        // Every cycle step keeps both the native effect and its requested animation speed.
+        // Prism's pace comes from the extension's scheduler, so the speed only shortens the dwell.
         await vi.advanceTimersByTimeAsync(
             Math.round(EFFECT_CYCLE_TIMING.MIN_DWELL_MS / resolveCycleSpeedFactor(0.8)),
         );
-        expect(transport.commands[1]!.payload.effect).toBe("prism");
-        expect(transport.commands[1]!.payload.effect_speed).toBe(0.8);
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.effect_speed).toBeUndefined();
 
         executor.cancelEffectCycle();
     });
 
-    it("keeps a legacy Hue bulb's substituted native effect running while cycling the palette", async () => {
+    it("keeps a legacy Hue bulb on plain palette colours, stopping any native effect", async () => {
         const legacy = createLegacyHueBulb("0x01", "Old Hue Lamp");
         const runtime = createMockRuntime([legacy]);
         const transport = new RecordingTransport();
         const executor = createExecutor(runtime, transport);
+        const [red, green] = EFFECT_DEFINITIONS.christmas.palette.map(payloadColor);
 
         const report = await executor.execute(legacy, parseEffectRequest({effect: "christmas"})!, {
             randomFn: ZERO_RANDOM,
         });
-        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("native_substitution");
-        expect(report.resolvedPlans[0]!.physicalEffect).toBe("sparkle");
+        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("basic_rgb");
+        expect(report.resolvedPlans[0]!.physicalEffect).toBeNull();
         expect(transport.commands[0]!.payload).toEqual({
             state: "ON",
-            effect: "sparkle",
-            color: {r: 220, g: 30, b: 30},
+            effect: "stop_hue_effect",
+            color: red,
             brightness: 254,
         });
 
         await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
         expect(transport.commands[1]!.payload).toEqual({
             state: "ON",
-            effect: "sparkle",
-            color: {r: 0, g: 140, b: 60},
+            effect: "stop_hue_effect",
+            color: green,
             brightness: 254,
             transition: EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
         });
@@ -563,7 +731,7 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
-    it("forwards effect_speed and the requested palette to a legacy Hue substitution", async () => {
+    it("applies effect_speed and effect_color to a legacy Hue palette cycle", async () => {
         const legacy = createLegacyHueBulb("0x01", "Old Hue Lamp");
         const runtime = createMockRuntime([legacy]);
         const transport = new RecordingTransport();
@@ -579,15 +747,13 @@ describe("Animated palette effects", () => {
             {randomFn: ZERO_RANDOM},
         );
 
-        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("native_substitution");
-        expect(report.resolvedPlans[0]!.physicalEffect).toBe("sparkle");
-        // The substitute is tinted with the request's palette, not the built-in christmas one.
+        expect(report.resolvedPlans[0]!.renderingStrategy).toBe("basic_rgb");
+        // The request's palette replaces the built-in christmas one, and the speed stays internal.
         expect(transport.commands[0]!.payload).toEqual({
             state: "ON",
-            effect: "sparkle",
+            effect: "stop_hue_effect",
             color: {r: 0x11, g: 0x22, b: 0x33},
             brightness: 254,
-            effect_speed: 0.8,
         });
 
         const speedFactor = resolveCycleSpeedFactor(0.8);
@@ -596,10 +762,9 @@ describe("Animated palette effects", () => {
         );
         expect(transport.commands[1]!.payload).toEqual({
             state: "ON",
-            effect: "sparkle",
+            effect: "stop_hue_effect",
             color: {r: 0x44, g: 0x55, b: 0x66},
             brightness: 254,
-            effect_speed: 0.8,
             transition: Math.round(EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS / speedFactor),
         });
 
@@ -655,6 +820,113 @@ describe("Animated palette effects", () => {
         expect(afterCancel).toHaveLength(1);
         expect(afterCancel[0]!.targetId).toBe("0x02");
         expect(afterCancel[0]!.payload.color).toEqual({r: 255, g: 0, b: 255});
+
+        executor.cancelEffectCycle();
+    });
+
+    it("balances random palette steps across the whole group, not each bulb alone", async () => {
+        const hueA = createNewHueBulb("0x01", "Hue A");
+        const hueB = createNewHueBulb("0x02", "Hue B");
+        const room = createMockGroup(8, "Hallway", [hueA, hueB]);
+        const runtime = createMockRuntime([hueA, hueB], [room]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            // group_best keeps both opening colours identical (the `first` strategy), so only a
+            // tally shared across the group can stop their first random step repeating a colour.
+            config: validateConfig({
+                effect_group_mode: "group_best",
+                palette_selection: {strategy: "first"},
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(
+            room,
+            parseEffectRequest({
+                effect: "prism",
+                effect_color: [
+                    [255, 0, 0],
+                    [0, 255, 0],
+                    [0, 0, 255],
+                    [255, 255, 0],
+                ],
+                effect_mode: "random",
+            })!,
+            {randomFn: ZERO_RANDOM},
+        );
+
+        // Both bulbs open on red, so every other colour is unused and tied.
+        expect(transport.commands[0]!.payload.color).toEqual({r: 255, g: 0, b: 0});
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        const steps = new Map(
+            transport.commands.slice(1).map((command) => [command.targetId, command.payload.color]),
+        );
+        expect(steps.get("0x01")).toEqual({r: 0, g: 255, b: 0});
+        // The first bulb's new green is now in the room, so the same dice send the second bulb to
+        // the next unused colour instead; the group reaches both in one round.
+        expect(steps.get("0x02")).toEqual({r: 0, g: 0, b: 255});
+
+        executor.cancelEffectCycle();
+    });
+
+    it("keeps a group larger than its palette cycling, reusing colours without stalling", async () => {
+        const bulbs = ["0x01", "0x02", "0x03", "0x04"].map((address, index) =>
+            createNewHueBulb(address, `Hue ${index + 1}`),
+        );
+        const room = createMockGroup(9, "Big Room", bulbs);
+        const runtime = createMockRuntime(bulbs, [room]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            // individual_distinct cannot give four bulbs three distinct colours, so the palette
+            // also runs out while the opening colours are being assigned.
+            config: validateConfig({palette_selection: {strategy: "first"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+        const paletteTuples: RgbTuple[] = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+        ];
+        const paletteColors = paletteTuples.map(payloadColor);
+
+        await executor.execute(
+            room,
+            parseEffectRequest({effect: "prism", effect_color: paletteTuples})!,
+            {randomFn: ZERO_RANDOM},
+        );
+
+        // Three bulbs open on distinct colours; the fourth reuses one once the palette is exhausted.
+        const startColors = transport.commands.map((command) => command.payload.color);
+        expect(startColors).toHaveLength(4);
+        expect(new Set(startColors.map((color) => JSON.stringify(color))).size).toBe(3);
+        for (const color of startColors) {
+            expect(paletteColors).toContainEqual(color);
+        }
+        let previousColors = new Map(
+            transport.commands.map((command) => [command.targetId, command.payload.color]),
+        );
+
+        for (let round = 1; round <= 2; round += 1) {
+            const before = transport.commands.length;
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+            const steps = transport.commands.slice(before);
+            expect(steps).toHaveLength(4);
+            for (const step of steps) {
+                expect(paletteColors).toContainEqual(step.payload.color);
+                // Every bulb still steps; a palette smaller than the group cannot stop that.
+                expect(step.payload.color).not.toEqual(previousColors.get(step.targetId));
+            }
+            previousColors = new Map(steps.map((step) => [step.targetId, step.payload.color]));
+        }
 
         executor.cancelEffectCycle();
     });

@@ -1,0 +1,274 @@
+{
+  "alias": "Apply Color Theme Effect",
+  "description": "Applies a color-themed lighting effect in either standard (Hue sunbeam, functional light) or pure (independent staggered multi-color cycling per logical bulb) style, supporting both built-in palettes and cached Gemini TV palettes.",
+  "fields": {
+    "light_target": {
+      "description": "Target light, light group, area, or device mapping.",
+      "name": "Light target",
+      "required": true,
+      "selector": {
+        "object": {}
+      }
+    },
+    "theme": {
+      "default": "halloween",
+      "description": "Color theme to apply (append _pure for pure color cycling; tv_dynamic / tv_dynamic_pure reads sensor.tv_color_theme_cache).",
+      "name": "Theme",
+      "required": true,
+      "selector": {
+        "select": {
+          "options": [
+            "andrew_birthday",
+            "anniversary",
+            "christmas",
+            "easter",
+            "halloween",
+            "holiday",
+            "juneteenth",
+            "kate_birthday",
+            "marine_corps",
+            "new_years",
+            "patriotic",
+            "spiderman",
+            "st_patricks",
+            "thanksgiving",
+            "tv_dynamic",
+            "valentines"
+          ]
+        }
+      }
+    },
+    "transition_on": {
+      "default": 0.5,
+      "description": "Initial on transition duration in seconds.",
+      "name": "On transition",
+      "selector": {
+        "number": {
+          "max": 5,
+          "min": 0,
+          "step": 0.5,
+          "unit_of_measurement": "seconds"
+        }
+      }
+    }
+  },
+  "icon": "mdi:palette",
+  "max": 20,
+  "mode": "queued",
+  "sequence": [
+    {
+      "alias": "Define color theme palettes and styles",
+      "variables": {
+        "palettes": {
+          "andrew_birthday": {
+            "brightness": 254,
+            "colors": [
+              {"r": 15, "g": 55, "b": 255},
+              {"r": 0, "g": 110, "b": 255},
+              {"r": 180, "g": 220, "b": 255}
+            ]
+          },
+          "anniversary": {
+            "brightness": 254,
+            "colors": [
+              {"r": 0, "g": 185, "b": 55},
+              {"r": 15, "g": 55, "b": 255},
+              {"r": 255, "g": 200, "b": 60}
+            ]
+          },
+          "christmas": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 0, "b": 0},
+              {"r": 0, "g": 255, "b": 0}
+            ]
+          },
+          "easter": {
+            "brightness": 254,
+            "colors": [
+              {"r": 185, "g": 120, "b": 255},
+              {"r": 255, "g": 140, "b": 200},
+              {"r": 255, "g": 230, "b": 100},
+              {"r": 100, "g": 255, "b": 180}
+            ]
+          },
+          "halloween": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 165, "b": 0},
+              {"r": 57, "g": 255, "b": 20},
+              {"r": 135, "g": 0, "b": 255}
+            ]
+          },
+          "juneteenth": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 15, "b": 15},
+              {"r": 255, "g": 200, "b": 20},
+              {"r": 0, "g": 210, "b": 40}
+            ]
+          },
+          "kate_birthday": {
+            "brightness": 254,
+            "colors": [
+              {"r": 0, "g": 170, "b": 50},
+              {"r": 0, "g": 235, "b": 75},
+              {"r": 255, "g": 200, "b": 40}
+            ]
+          },
+          "marine_corps": {
+            "brightness": 254,
+            "colors": [
+              {"r": 220, "g": 15, "b": 15},
+              {"r": 255, "g": 195, "b": 15}
+            ]
+          },
+          "new_years": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 200, "b": 40},
+              {"r": 20, "g": 60, "b": 255},
+              {"r": 255, "g": 20, "b": 147},
+              {"r": 0, "g": 229, "b": 255},
+              {"r": 138, "g": 43, "b": 226}
+            ]
+          },
+          "patriotic": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 10, "b": 10},
+              {"r": 235, "g": 240, "b": 255},
+              {"r": 10, "g": 45, "b": 255}
+            ]
+          },
+          "spiderman": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 0, "b": 0},
+              {"r": 255, "g": 40, "b": 0}
+            ]
+          },
+          "st_patricks": {
+            "brightness": 254,
+            "colors": [
+              {"r": 0, "g": 210, "b": 45},
+              {"r": 30, "g": 255, "b": 90},
+              {"r": 255, "g": 200, "b": 20}
+            ]
+          },
+          "thanksgiving": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 110, "b": 0},
+              {"r": 255, "g": 185, "b": 20},
+              {"r": 200, "g": 25, "b": 10}
+            ]
+          },
+          "valentines": {
+            "brightness": 254,
+            "colors": [
+              {"r": 255, "g": 10, "b": 30},
+              {"r": 255, "g": 40, "b": 140},
+              {"r": 255, "g": 120, "b": 180}
+            ]
+          }
+        },
+        "styles": {
+          "standard": {
+            "effect": "sunbeam",
+            "speed": 0.4
+          }
+        },
+        "theme_transition_seconds": "{{ range(15, 31) | random }}"
+      }
+    },
+    {
+      "alias": "Resolve active palette, style, and accuracy mode",
+      "variables": {
+        "expected_theme": "{{ theme | lower | replace(' ', '_') }}",
+        "theme_config": "{% set key = theme | lower | replace(' ', '_') %}\n{% set base = key[:-5] if key.endswith('_pure') else key %}\n{% if base == 'holiday' %}\n  {% set cel = (states('sensor.closest_celebration') or '') | lower %}\n  {% if 'christmas' in cel or 'xmas' in cel %}{% set base = 'christmas' %}\n  {% elif 'halloween' in cel %}{% set base = 'halloween' %}\n  {% elif 'thanksgiving' in cel %}{% set base = 'thanksgiving' %}\n  {% elif 'new year' in cel %}{% set base = 'new_years' %}\n  {% elif 'valentine' in cel %}{% set base = 'valentines' %}\n  {% elif 'patrick' in cel %}{% set base = 'st_patricks' %}\n  {% elif 'easter' in cel or 'good friday' in cel %}{% set base = 'easter' %}\n  {% elif 'juneteenth' in cel %}{% set base = 'juneteenth' %}\n  {% elif 'july' in cel or 'independence' in cel or 'memorial' in cel or 'veteran' in cel or 'labor' in cel or 'president' in cel or 'washington' in cel or 'lincoln' in cel %}{% set base = 'patriotic' %}\n  {% elif 'marine' in cel %}{% set base = 'marine_corps' %}\n  {% elif 'kate' in cel %}{% set base = 'kate_birthday' %}\n  {% elif 'andrew' in cel %}{% set base = 'andrew_birthday' %}\n  {% elif 'anniversary' in cel or 'wedding' in cel %}{% set base = 'anniversary' %}\n  {% else %}{% set base = 'christmas' %}{% endif %}\n{% endif %}\n{% if base == 'tv_dynamic' %}\n  {% from 'light_themes.jinja' import active_media_theme_source %}\n  {% set media = active_media_theme_source() | from_json %}\n  {% set media_key = media.get('cache_key', '') %}\n  {% set cached = (state_attr('sensor.tv_color_theme_cache', 'themes') or {}).get(media_key, {}) if media_key != '' else {} %}\n  {% set raw_colors = cached.get('colors', []) %}\n  {% set ns = namespace(vibrant=[], non_black=[]) %}\n  {% for c in raw_colors if c is mapping %}\n    {% set r = c.get('r', 0) | int(0) %}\n    {% set g = c.get('g', 0) | int(0) %}\n    {% set b = c.get('b', 0) | int(0) %}\n    {% set mx = [r, g, b] | max %}\n    {% set mn = [r, g, b] | min %}\n    {% set sat = mx - mn %}\n    {% if mx >= 55 %}\n      {% set ns.non_black = ns.non_black + [{'r': r, 'g': g, 'b': b}] %}\n      {% if not (mn >= 205 and sat < 45) and sat >= 30 %}\n        {% set ns.vibrant = ns.vibrant + [{'r': r, 'g': g, 'b': b}] %}\n      {% endif %}\n    {% endif %}\n  {% endfor %}\n  {% set filtered_colors = ns.vibrant if (ns.vibrant | length > 0) else (ns.non_black if (ns.non_black | length > 0) else raw_colors) %}\n  {{ {\n    'brightness': 254,\n    'colors': filtered_colors,\n    'effect': styles.standard.effect,\n    'speed': styles.standard.speed\n  } }}\n{% else %}\n  {% set pal = palettes.get(base, {'brightness': 254, 'colors': []}) %}\n  {{ {\n    'brightness': 254,\n    'colors': pal.colors,\n    'effect': styles.standard.effect,\n    'speed': styles.standard.speed\n  } }}\n{% endif %}",
+        "use_cannon": "{% set mode = states('input_select.themed_lights_accuracy') | lower %}\n{{ mode == 'cannon' or (mode == 'auto' and is_state('binary_sensor.visual_media_playing', 'on')) }}"
+      }
+    },
+    {
+      "alias": "Stop cleanly when no colors are resolved for theme",
+      "if": [
+        {
+          "condition": "template",
+          "value_template": "{{ theme_config.colors | length == 0 }}"
+        }
+      ],
+      "then": [
+        {
+          "stop": "No colors for theme"
+        }
+      ]
+    },
+    {
+      "alias": "Delegate Pure/Cannon or Standard theme application to apply_palette_effect",
+      "choose": [
+        {
+          "alias": "Pure/Cannon style: stop Hue native effects then run staggered RGB palette rotation",
+          "conditions": [
+            {
+              "condition": "template",
+              "value_template": "{{ use_cannon | bool }}"
+            }
+          ],
+          "sequence": [
+            {
+              "action": "script.apply_light_effect",
+              "alias": "Stop any active Hue native effect before starting color loops",
+              "continue_on_error": true,
+              "data": {
+                "effect": "stop_hue_effect",
+                "light_target": "{{ light_target }}"
+              }
+            },
+            {
+              "delay": {
+                "milliseconds": 250
+              }
+            },
+            {
+              "action": "script.apply_palette_effect",
+              "data": {
+                "brightness": "{{ theme_config.brightness }}",
+                "colors": "{{ theme_config.colors }}",
+                "effects": ["none"],
+                "expected_cannon": "true",
+                "expected_effect": "{{ expected_theme }}",
+                "light_target": "{{ light_target }}",
+                "respect_room_offsets": true,
+                "rotate_seconds": 600,
+                "rotation_mode": "staggered",
+                "transition_seconds": "{{ theme_transition_seconds }}",
+                "verify_brightness": true
+              }
+            }
+          ]
+        }
+      ],
+      "default": [
+        {
+          "action": "script.apply_palette_effect",
+          "alias": "Standard style: apply sunbeam with room-offset palette colors",
+          "data": {
+            "brightness": "{{ theme_config.brightness }}",
+            "colors": "{{ theme_config.colors }}",
+            "effects": ["{{ theme_config.effect }}"],
+            "expected_cannon": "false",
+            "expected_effect": "{{ expected_theme }}",
+            "light_target": "{{ light_target }}",
+            "max_speed": "{{ theme_config.speed }}",
+            "min_speed": "{{ theme_config.speed }}",
+            "respect_room_offsets": true,
+            "rotate_seconds": 0,
+            "transition_seconds": "{{ theme_transition_seconds }}",
+            "verify_brightness": true
+          }
+        }
+      ]
+    }
+  ]
+}

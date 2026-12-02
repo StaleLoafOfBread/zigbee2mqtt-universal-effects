@@ -4,13 +4,13 @@ import {
     STATE_TOLERANCES,
     STOP_EFFECT_VALUE_SET,
 } from "../constants/index.js";
-import {isAnimatedEffect, isUniversalEffect} from "../effects/definitions.js";
+import {isAnimatedEffect, isUniversalEffect} from "../core/effects/definitions.js";
 import {
     colorsApproximatelyMatch,
     extractUserBrightness,
     extractUserColor,
     extractUserColorTempMireds,
-} from "../resolution/color.js";
+} from "../core/resolution/color.js";
 import type {UniversalEffectsConfig} from "../types/config.js";
 import type {LogicalEffectState, ReconciliationResult} from "../types/state.js";
 import type {KeyValue, Z2MEntity} from "../types/z2m.js";
@@ -24,6 +24,18 @@ import type {LogicalStateStore} from "./logical-state.js";
  * (an RGB command reported as XY).
  */
 type PhysicalStateComparison = "matched" | "inconclusive" | "contradicted";
+
+/**
+ * An animated palette that renders as plain colours has no physical effect to report, so an effect
+ * stop value in its state reports is expected rather than a sign the user left the effect.
+ */
+function isStaticPaletteState(current: LogicalEffectState): boolean {
+    return (
+        current.rendering_strategy === "basic_rgb" &&
+        current.requested_effect !== null &&
+        isAnimatedEffect(current.requested_effect)
+    );
+}
 
 function compareReportToExpectedPhysicalState(
     current: LogicalEffectState,
@@ -105,8 +117,34 @@ export function reconcileStateReport(
     now: number = Date.now(),
 ): ReconciliationResult {
     const current = stateStore.getDeviceState(deviceId);
+    const pending = stateStore.getPendingCommand(deviceId);
+
+    if (report[LIGHT_PROPERTY.STATE] === LIGHT_STATES.ON) {
+        stateStore.setReportedPowerState(deviceId, true);
+    }
 
     if (report[LIGHT_PROPERTY.STATE] === LIGHT_STATES.OFF) {
+        const wasOn = stateStore.getReportedPowerState(deviceId);
+        stateStore.setReportedPowerState(deviceId, false);
+
+        // A bulb that reported itself off keeps repeating that off state after the command that turns
+        // it on: its reports were produced before the command reached it, so the bulb ramps down and
+        // only then lights up in the requested colour. Clearing on that report would drop the effect
+        // the user just asked for, and the plain-colour report that follows would read as them
+        // leaving it, so Home Assistant would show 'none' for a running effect. Only a known off
+        // state proves the report is that stale echo: a bulb that was on is the user switching it
+        // off, and an unknown state (nothing has reported on/off yet) cannot show either way, so the
+        // off report stands.
+        if (
+            wasOn === false &&
+            current !== undefined &&
+            current.requested_effect &&
+            pending !== undefined &&
+            now - pending.dispatchedAt <= STATE_TOLERANCES.ECHO_CONFIRMATION_GRACE_MS
+        ) {
+            return {action: "kept", reason: "stale_off_report_after_effect_command", state: current};
+        }
+
         const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
         return {action: "cleared", reason: "device_turned_off", state: cleared};
     }
@@ -128,13 +166,15 @@ export function reconcileStateReport(
         return {action: "ignored", reason: "device_unavailable", state: current};
     }
 
-    const pending = stateStore.getPendingCommand(deviceId);
     const isWithinEchoWindow =
         pending !== undefined && now - pending.dispatchedAt <= STATE_TOLERANCES.ECHO_CONFIRMATION_GRACE_MS;
 
     // Case 1: Device reports an explicit physical effect value.
     if (typeof reportedEffect === "string" && reportedEffect.length > 0) {
         if (STOP_EFFECT_VALUE_SET.has(reportedEffect.toLowerCase())) {
+            if (isStaticPaletteState(current)) {
+                return {action: "kept", reason: "static_palette_has_no_physical_effect", state: current};
+            }
             const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
             return {action: "cleared", reason: "effect_stopped", state: cleared};
         }
@@ -144,7 +184,16 @@ export function reconcileStateReport(
             return {action: "confirmed", reason: "expected_physical_effect_echo", state: confirmed};
         }
 
-        // Device reported a different physical effect than what we requested/substituted.
+        // Device reported a different physical effect than what we requested/substituted. A report
+        // emitted before our command reached the bulb still carries the effect the bulb was running,
+        // so inside the echo window it is that previous effect echoing back rather than the user
+        // starting another one. Accepting it would replace the logical effect just dispatched (a
+        // stale 'sunbeam' reads as the universal effect of the same name) and the stop value that
+        // follows would then look like the user leaving it, cancelling a healthy palette cycle.
+        if (isWithinEchoWindow) {
+            return {action: "kept", reason: "transient_physical_effect_report", state: current};
+        }
+
         const externalUniversal = isUniversalEffect(reportedEffect) ? reportedEffect : null;
         const updated = stateStore.setExternalEffect(deviceId, externalUniversal, reportedEffect, now);
         return {action: "updated", reason: "different_physical_effect_reported", state: updated};

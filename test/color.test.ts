@@ -1,9 +1,12 @@
 import {describe, expect, it} from "vitest";
-import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
+import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
+import {isAnimatedEffect, getEffectDefinition} from "../src/core/effects/definitions.js";
+import {EFFECT_PALETTES} from "../src/core/effects/palettes.js";
+import {GROUP_EFFECT_MODES} from "../src/constants/index.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
-import {resolveEffectForDevice} from "../src/resolution/resolver.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
+import {resolveEffectForDevice} from "../src/core/resolution/resolver.js";
 import {
     createIkeaRgbBulb,
     createLegacyHueBulb,
@@ -11,7 +14,104 @@ import {
     createTunableWhiteBulb,
 } from "./fixtures.js";
 
-describe("User-Supplied Parameter Precedence & Color Handling (§14.3)", () => {
+describe("Effect palettes", () => {
+    it("keeps every coloured entry fully saturated at the effect's own lightness", () => {
+        // HSL saturation, the picker's colour ring. HSV would call a light pastel unsaturated and
+        // make it neon when "fixed", so saturation is measured against lightness.
+        const saturation = ([r, g, b]: readonly [number, number, number]): number => {
+            const max = Math.max(r, g, b) / 255;
+            const min = Math.min(r, g, b) / 255;
+            const lightness = (max + min) / 2;
+            if (max === min) {
+                return 0;
+            }
+            return (max - min) / (1 - Math.abs(2 * lightness - 1));
+        };
+
+        for (const [name, entry] of Object.entries(EFFECT_PALETTES)) {
+            for (const color of entry.colors) {
+                const [r, g, b] = color;
+                if (Math.max(r, g, b) === Math.min(r, g, b)) {
+                    // A white has no hue to saturate: only blink's alert stays white. The patriotic
+                    // stripe is the legacy off-white #ebf0ff, which is still saturated in HSL.
+                    expect(["blink"]).toContain(name);
+                    continue;
+                }
+                expect(saturation(color)).toBeCloseTo(1, 4);
+
+                if (["breathe", "sparkle", "glisten", "opal"].includes(name)) {
+                    // These are light pastels on purpose: every channel stays high so no soft effect
+                    // turns into a saturated neon colour.
+                    expect(Math.min(r, g, b)).toBeGreaterThan(120);
+                }
+            }
+
+            const distinct = new Set(entry.colors.map((color) => color.join(",")));
+            expect(distinct.size).toBe(entry.colors.length);
+        }
+    });
+});
+
+describe("Holiday palette effects", () => {
+    const HOLIDAY_EFFECTS = [
+        "christmas",
+        "halloween",
+        "patriotic",
+        "easter",
+        "juneteenth",
+        "marine_corps",
+        "new_years",
+        "st_patricks",
+        "thanksgiving",
+        "valentines",
+    ] as const;
+
+    it("exposes every holiday theme as its own animated palette effect", () => {
+        for (const name of HOLIDAY_EFFECTS) {
+            const definition = getEffectDefinition(name);
+            expect(definition?.name).toBe(name);
+            expect(isAnimatedEffect(name)).toBe(true);
+            // A schedule needs something to cycle through.
+            expect(definition!.palette.length).toBeGreaterThanOrEqual(2);
+            expect(definition!.description.length).toBeGreaterThan(0);
+        }
+    });
+
+    it("resolves a holiday effect as a plain colour cycle rather than a native one", () => {
+        const bulb = createNewHueBulb("0xholiday", "Holiday Hue");
+        const caps = discoverDeviceCapabilities(bulb, DEFAULT_CONFIG);
+        const res = resolveEffectForDevice(parseEffectRequest({effect: "easter"})!, caps, {
+            config: DEFAULT_CONFIG,
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
+    });
+});
+
+describe("Request-level group mode", () => {
+    it("keeps a supplied mode on the request and out of the bulb payload", () => {
+        const request = parseEffectRequest({effect: "christmas", effect_group_mode: "group_common"});
+        expect(request?.groupMode).toBe("group_common");
+        expect(request?.effectSettingsError).toBeUndefined();
+        expect(request?.passthroughProperties).not.toHaveProperty("effect_group_mode");
+    });
+
+    it("accepts every documented mode", () => {
+        for (const mode of GROUP_EFFECT_MODES) {
+            expect(parseEffectRequest({effect: "christmas", effect_group_mode: mode})?.groupMode).toBe(mode);
+        }
+    });
+
+    it("reports an unknown mode instead of silently using the configured one", () => {
+        const request = parseEffectRequest({effect: "christmas", effect_group_mode: "lockstep"});
+        expect(request?.groupMode).toBeUndefined();
+        expect(request?.effectSettingsError).toContain("effect_group_mode");
+    });
+});
+
+describe("User-Supplied Parameter Precedence & Color Handling", () => {
     it("honors explicit RGB color over default palette and disables random selection", () => {
         const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
         const caps = discoverDeviceCapabilities(ikea, DEFAULT_CONFIG);
@@ -72,7 +172,7 @@ describe("User-Supplied Parameter Precedence & Color Handling (§14.3)", () => {
         expect(res.plan.payload.color).toEqual({r: 255, g: 0, b: 0});
     });
 
-    it("prefers static RGB over a native substitute that cannot accept explicit user color", () => {
+    it("prefers basic RGB over a native substitute that cannot accept explicit user color", () => {
         const legacyHue = createLegacyHueBulb();
         const config = validateConfig({
             device_overrides: {
@@ -133,7 +233,7 @@ describe("User-Supplied Parameter Precedence & Color Handling (§14.3)", () => {
         const res2 = resolveEffectForDevice(req2, caps, {config});
         expect(res2.ok).toBe(true);
         if (!res2.ok) return;
-        expect(res2.plan.payload.color).toEqual({r: 55, g: 20, b: 145});
+        expect(res2.plan.payload.color).toEqual({r: 46, g: 0, b: 165});
         expect(res2.plan.payload.brightness).toBe(178);
     });
 

@@ -1,0 +1,129 @@
+import {describe, expect, it} from "vitest";
+import {createDistinctCycleIndexPicker, ensureDistinctStartColors} from "../src/execution/distinct-colors.js";
+import {rgbTupleToNormalizedColor} from "../src/core/resolution/color.js";
+import type {NormalizedColor} from "../src/types/effects.js";
+import type {ResolvedEffectPlan} from "../src/types/execution.js";
+
+const RED = rgbTupleToNormalizedColor([255, 0, 0]);
+const GREEN = rgbTupleToNormalizedColor([0, 255, 0]);
+const BLUE = rgbTupleToNormalizedColor([0, 0, 255]);
+const YELLOW = rgbTupleToNormalizedColor([255, 255, 0]);
+
+function picker(deviceId: string, memberIds: readonly string[], colors: ReadonlyMap<string, NormalizedColor>) {
+    return createDistinctCycleIndexPicker(deviceId, memberIds, colors);
+}
+
+function plan(deviceId: string, color: NormalizedColor): ResolvedEffectPlan {
+    return {deviceId, selectedColor: color, payload: {}} as unknown as ResolvedEffectPlan;
+}
+
+describe("Distinct opening colours (individual_distinct group mode)", () => {
+    const palette = [RED, GREEN, BLUE, YELLOW];
+
+    it("keeps every bulb's first colour distinct", () => {
+        const plans = [plan("a", RED), plan("b", RED), plan("c", RED)];
+
+        const adjusted = ensureDistinctStartColors(plans, palette, () => 0);
+
+        expect(adjusted[0]!.selectedColor).toBe(RED);
+        expect(adjusted[1]!.selectedColor).not.toBe(RED);
+        expect(adjusted[2]!.selectedColor).not.toBe(RED);
+        expect(adjusted[1]!.selectedColor).not.toBe(adjusted[2]!.selectedColor);
+    });
+
+    it("leaves already distinct first colours alone", () => {
+        const plans = [plan("a", RED), plan("b", GREEN), plan("c", BLUE)];
+
+        const adjusted = ensureDistinctStartColors(plans, palette, () => 0);
+
+        expect(adjusted.map((entry) => entry.selectedColor)).toEqual([RED, GREEN, BLUE]);
+    });
+
+    it("repeats a colour only when the palette has run out", () => {
+        const plans = [plan("a", RED), plan("b", GREEN), plan("c", RED)];
+
+        const adjusted = ensureDistinctStartColors(plans, [RED, GREEN], () => 0);
+
+        expect(adjusted.map((entry) => entry.selectedColor)).toEqual([RED, GREEN, RED]);
+    });
+});
+
+describe("Distinct palette picks (individual_distinct group mode)", () => {
+    it("takes the normal choice when it does not match what every other bulb shows", () => {
+        const colors = new Map([["b", RED]]);
+        const palette = [RED, GREEN, BLUE, YELLOW];
+
+        // All colours are unused, so the normal least-used pick is a tie, and the other bulb is
+        // showing red, which is not a candidate anyway.
+        expect(picker("a", ["a", "b"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
+    });
+
+    it("moves to another palette colour when the normal choice would make every bulb identical", () => {
+        const colors = new Map([["b", GREEN]]);
+        const palette = [RED, GREEN, BLUE, YELLOW];
+
+        // Green is what the normal pick would choose and what the other bulb already shows.
+        const index = picker("a", ["a", "b"], colors)(palette, 0, [], "random", () => 0);
+        expect(index).not.toBe(1);
+        expect(index).toBe(2);
+    });
+
+    it("keeps three bulbs on distinct colours while the three-colour palette has a free one", () => {
+        const palette = [RED, GREEN, BLUE];
+        // This bulb and one neighbour both show red, the third bulb shows green; blue is unused.
+        const colors = new Map([["b", RED], ["c", GREEN]]);
+        // Green is the normal tied choice, but the third bulb already shows it. Blue keeps the
+        // group distinct where the old "every other bulb" check would have accepted green.
+        expect(picker("a", ["a", "b", "c"], colors)(palette, 0, [], "random", () => 0)).toBe(2);
+    });
+
+    it("prefers the least-shown colour when the group already uses the whole palette", () => {
+        const palette = [RED, GREEN, BLUE, YELLOW];
+        // Six bulbs: this one and `b` on red, two on green, one on blue, one on yellow. Every
+        // palette colour is taken, so a duplicate is unavoidable.
+        const colors = new Map([
+            ["b", RED],
+            ["c", GREEN],
+            ["d", GREEN],
+            ["e", BLUE],
+            ["f", YELLOW],
+        ]);
+        const room = [RED, RED, GREEN, GREEN, BLUE, YELLOW];
+
+        // The normal pick is yellow, which another bulb shows. Green (shown twice) and blue (shown
+        // once) are both alternatives, and blue is the least shown, so the dice do not decide.
+        expect(
+            picker("a", ["a", "b", "c", "d", "e", "f"], colors)(palette, 0, room, "random", () => 0.99),
+        ).toBe(2);
+    });
+
+    it("honours sequence order until it would repeat the other bulb's colour", () => {
+        const colors = new Map([["b", GREEN]]);
+        const palette = [RED, GREEN, BLUE, YELLOW];
+
+        const index = picker("a", ["a", "b"], colors)(palette, 0, [], "sequence", () => 0);
+        expect(index).toBe(2);
+    });
+
+    it("keeps the normal choice when the palette has no other colour to offer", () => {
+        const colors = new Map([["b", GREEN]]);
+        const palette = [RED, GREEN];
+
+        // A two-colour palette cannot keep two bulbs apart once the other one has moved.
+        expect(picker("a", ["a", "b"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
+    });
+
+    it("ignores members with no recorded colour", () => {
+        const colors = new Map<string, NormalizedColor>();
+        const palette = [RED, GREEN, BLUE, YELLOW];
+
+        expect(picker("a", ["a", "b"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
+    });
+
+    it("is a no-op for a single-member group", () => {
+        const colors = new Map([["a", RED]]);
+        const palette = [RED, GREEN, BLUE];
+
+        expect(picker("a", ["a"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
+    });
+});

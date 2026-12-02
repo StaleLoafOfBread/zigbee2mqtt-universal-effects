@@ -8,9 +8,9 @@ import {
     TOPIC_CONSTANTS,
 } from "../constants/index.js";
 import {DiagnosticLogger} from "../diagnostics/logger.js";
-import {isUniversalEffect} from "../effects/definitions.js";
+import {isUniversalEffect} from "../core/effects/definitions.js";
 import {EffectExecutor, Z2MCommandTransport} from "../execution/executor.js";
-import {parseEffectRequest} from "../resolution/color.js";
+import {parseEffectRequest} from "../core/resolution/color.js";
 import {LogicalStateStore} from "../state/logical-state.js";
 import {
     normalizeMessageBeforePublish,
@@ -146,7 +146,7 @@ export class UniversalLightEffectsExtension {
     }
 
     public async start(): Promise<void> {
-        // Plan §9.7: Start with clean logical state; never falsely restore unconfirmed effects after restart.
+        // Start with clean logical state; never falsely restore unconfirmed effects after restart.
         this.stateStore.reset();
         this.executor.invalidateCapabilityCache();
 
@@ -386,6 +386,7 @@ export class UniversalLightEffectsExtension {
             }
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
                 this.executor.cancelEffectCycle(device.ieeeAddr);
+                this.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
             }
             return;
@@ -409,6 +410,7 @@ export class UniversalLightEffectsExtension {
             // Preserve all normal Zigbee2MQTT light commands (on/off, brightness, RGB/XY/HS, CT, transition, etc.).
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
                 this.executor.cancelEffectCycle(device.ieeeAddr);
+                this.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
             }
             this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
@@ -483,7 +485,7 @@ export class UniversalLightEffectsExtension {
         return true;
     }
 
-    private handleStateChange(data: Z2MStateChangeEvent): void {
+    private async handleStateChange(data: Z2MStateChangeEvent): Promise<void> {
         if (!data.entity.isDevice()) {
             return;
         }
@@ -492,9 +494,15 @@ export class UniversalLightEffectsExtension {
         const result = reconcileStateReport(data.entity.ieeeAddr, update, this.stateStore);
         if (result.action === "cleared") {
             // The bulb left the effect (turned off, or a manual colour/brightness change), so its
-            // palette cycle stops instead of fighting the user.
+            // palette cycle stops instead of fighting the user, and a queued brightness is dropped.
             this.executor.cancelEffectCycle(data.entity.ieeeAddr);
+            this.stateStore.clearDeferredBrightnessRestore(data.entity.ieeeAddr);
+            return;
         }
+
+        // The bulb has just reported an effect, which is the point a Hue bulb has finished resetting
+        // brightness. Sending it now follows the effect instead of racing Zigbee2MQTT's converters.
+        await this.executor.flushDeferredBrightness(data.entity.ieeeAddr, update);
     }
 
     private async handleMQTTMessagePublished(data: Z2MMqttMessagePublishedEvent): Promise<void> {

@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
-import {compareFirmwareVersions, isFirmwareBelow} from "../src/capabilities/version.js";
+import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
+import {compareFirmwareVersions, isFirmwareBelow} from "../src/core/capabilities/version.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
 import {createLegacyHueBulb, createNewHueBulb} from "./fixtures.js";
@@ -51,6 +51,21 @@ describe("Firmware Compatibility Overrides & Configuration Validation", () => {
         expect(caps.unsupportedNativeEffects).toHaveLength(2);
         expect(caps.unsupportedNativeEffects).toEqual(expect.arrayContaining(["cosmos", "opal"]));
         expect(caps.supportsColor).toBe(false);
+    });
+
+    it("defaults effect_group_mode to individual_distinct and accepts the other modes", () => {
+        expect(validateConfig({}).effect_group_mode).toBe("individual_distinct");
+        expect(validateConfig({effect_group_mode: "group_common"}).effect_group_mode).toBe("group_common");
+        expect(validateConfig({effect_group_mode: "group_best"}).effect_group_mode).toBe("group_best");
+        expect(validateConfig({effect_group_mode: "individual_distinct"}).effect_group_mode).toBe(
+            "individual_distinct",
+        );
+    });
+
+    it("rejects an unknown effect_group_mode", () => {
+        expect(() => validateConfig({effect_group_mode: "lockstep" as never})).toThrow(
+            /Invalid effect_group_mode/,
+        );
     });
 
     it("rejects forbidden 'cycle' palette selection strategy", () => {

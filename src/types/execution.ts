@@ -1,5 +1,10 @@
 import type {DeviceCapabilities} from "./capabilities.js";
-import type {NormalizedColor, RenderingStrategy, UniversalEffectName} from "./effects.js";
+import type {
+    GroupEffectMode,
+    NormalizedColor,
+    RenderingStrategy,
+    UniversalEffectName,
+} from "./effects.js";
 
 export interface PhysicalCommandPayload {
     state?: "ON" | "OFF";
@@ -22,6 +27,11 @@ export interface ResolvedEffectPlan {
     readonly selectedColor?: NormalizedColor;
     readonly selectedBrightness?: number;
     readonly selectedColorTemperatureMireds?: number;
+    /**
+     * True when a Hue native effect carries an explicitly requested brightness. Hue resets
+     * brightness when the effect activates, so the executor sends the brightness afterwards.
+     */
+    readonly deferBrightness: boolean;
     readonly userColorTookPrecedence: boolean;
     readonly unsupportedUserColor: boolean;
     readonly appliedOverrides: readonly string[];
@@ -57,6 +67,8 @@ export interface ExecutionReport {
     readonly individualCommandsSent: number;
     readonly deduplicatedCount: number;
     readonly failedCount: number;
+    /** Set for a group request: the `effect_group_mode` the request was executed with. */
+    readonly groupMode?: GroupEffectMode;
 }
 
 /**

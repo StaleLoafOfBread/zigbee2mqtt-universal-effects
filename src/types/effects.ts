@@ -2,6 +2,7 @@ import type {
     ANIMATED_EFFECT_NAMES,
     COMMAND_STATUSES,
     EFFECT_MODES,
+    GROUP_EFFECT_MODES,
     LOG_LEVELS,
     PALETTE_SELECTION_STRATEGIES,
     RENDERING_STRATEGIES,
@@ -17,6 +18,8 @@ export type EffectMode = (typeof EFFECT_MODES)[number];
 export type RenderingStrategy = (typeof RENDERING_STRATEGIES)[number];
 
 export type PaletteSelectionStrategy = (typeof PALETTE_SELECTION_STRATEGIES)[number];
+
+export type GroupEffectMode = (typeof GROUP_EFFECT_MODES)[number];
 
 export type CommandStatus = (typeof COMMAND_STATUSES)[number];
 
@@ -75,10 +78,19 @@ export interface EffectRequestParameters {
     readonly transition?: number;
     /** Colours supplied with the request, replacing an animated effect's own palette. */
     readonly effectColor?: readonly RgbTuple[];
-    /** Hue-style 0-1 speed for the animated dwell and fade, clamped to `EFFECT_SPEED_LIMITS`. */
+    /**
+     * Speed for the animated schedule, clamped to `EFFECT_SPEED_LIMITS`: 0-1 is the Hue-style scale
+     * for the dwell and fade, and above 1 it is the dwell itself, in minutes.
+     */
     readonly effectSpeed?: number;
     /** How the animated palette picks its next colour. */
     readonly effectMode?: EffectMode;
+    /**
+     * Group mode for this request alone, overriding `effect_group_mode` from the configuration, so
+     * one automation can send a group to `group_common` and then address the rest of the bulbs
+     * individually with `individual_distinct`.
+     */
+    readonly groupMode?: GroupEffectMode;
     /** Why a supplied effect setting could not be used; resolution rejects such a request. */
     readonly effectSettingsError?: string;
     readonly restart?: boolean;

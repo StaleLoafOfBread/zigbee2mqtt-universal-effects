@@ -1,7 +1,7 @@
-import {MIN_ZIGBEE_GROUP_MEMBERS} from "../constants/index.js";
-import type {UniversalEffectsConfig} from "../types/config.js";
-import type {ExecutionBatch, PhysicalCommandPayload, ResolvedEffectPlan} from "../types/execution.js";
-import type {KeyValue, Z2MGroup} from "../types/z2m.js";
+import {MIN_ZIGBEE_GROUP_MEMBERS} from "../../constants/index.js";
+import type {UniversalEffectsConfig} from "../../types/config.js";
+import type {ExecutionBatch, PhysicalCommandPayload, ResolvedEffectPlan} from "../../types/execution.js";
+import type {KeyValue, Z2MGroup} from "../../types/z2m.js";
 import {deduplicatePayloadForDevice, deduplicatePayloadForGroup} from "./deduplication.js";
 
 export interface BatchPlanningOptions {
@@ -11,11 +11,21 @@ export interface BatchPlanningOptions {
     readonly getPhysicalState: (deviceId: string) => KeyValue | undefined;
     readonly unavailableDeviceIds?: ReadonlySet<string>;
     readonly allowEffectRestart: boolean;
+    /** Keeps every plan on its own command, even when the group could serve them at once. */
+    readonly forceIndividual?: boolean;
+}
+
+export interface GroupBatchOptions {
+    readonly config: UniversalEffectsConfig;
+    readonly getPhysicalState: (deviceId: string) => KeyValue | undefined;
+    readonly allowEffectRestart: boolean;
 }
 
 function stableSerialize(value: unknown): string {
     if (value === null || typeof value !== "object") {
-        return JSON.stringify(value);
+        // JSON.stringify yields undefined for values it cannot represent (undefined, functions,
+        // symbols); a marker keeps the partition key a string for every input.
+        return JSON.stringify(value) ?? "undefined";
     }
 
     if (Array.isArray(value)) {
@@ -159,6 +169,7 @@ export function planExecutionBatches(
 
     const batches: ExecutionBatch[] = [];
     const useZigbeeGroups =
+        options.forceIndividual !== true &&
         options.config.group_optimization.enabled &&
         options.config.group_optimization.prefer_zigbee_group_commands;
 
@@ -191,4 +202,39 @@ export function planExecutionBatches(
     }
 
     return batches;
+}
+
+/**
+ * Builds the one group command a `group_common` request executes: a single payload resolved from the
+ * capabilities every member shares, addressed to the Zigbee group. Every member plan carries that
+ * same payload so each bulb's logical state is still recorded separately.
+ */
+export function planGroupBatch(
+    plans: readonly ResolvedEffectPlan[],
+    group: Z2MGroup,
+    options: GroupBatchOptions,
+): ExecutionBatch {
+    const first = plans[0];
+    if (first === undefined) {
+        throw new Error(`Cannot build a group batch for '${group.name}' without a resolved plan.`);
+    }
+
+    let payload: PhysicalCommandPayload = {...first.payload};
+    let skipped = false;
+
+    if (options.config.group_optimization.deduplicate_commands) {
+        const memberStates = plans.map((plan) => options.getPhysicalState(plan.deviceId));
+        const dedup = deduplicatePayloadForGroup(payload, memberStates, options.allowEffectRestart);
+        payload = dedup.payload;
+        skipped = dedup.skipped;
+    }
+
+    return {
+        kind: "zigbee_group",
+        targetId: group.ID,
+        targetName: group.name,
+        payload,
+        memberPlans: plans,
+        skippedByDeduplication: skipped,
+    };
 }

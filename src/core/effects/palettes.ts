@@ -1,5 +1,5 @@
-import {NEUTRAL_WHITE_RGB} from "../constants/index.js";
-import type {RgbTuple, UniversalEffectName} from "../types/effects.js";
+import {NEUTRAL_WHITE_RGB} from "../../constants/index.js";
+import type {RgbTuple, UniversalEffectName} from "../../types/effects.js";
 
 export interface EffectPaletteEntry {
     readonly colors: readonly RgbTuple[];
@@ -10,15 +10,23 @@ export interface EffectPaletteEntry {
 
 /**
  * Authoritative RGB palettes (0-255) and color-temperature fallbacks for all universal effects.
- * Core 11 lighting effects follow plan.md §7.2 and §7.3 verbatim; identify/cycle effects provide
- * single-command static fallbacks so no software animation is ever needed.
+ * The eleven core lighting effects carry the full multi-colour palettes; identify/cycle effects
+ * provide single-command static fallbacks so no software animation is ever needed.
+ *
+ * Every coloured entry is as saturated as the bulb can render at the palette's own lightness: hue
+ * and lightness are preserved, so vivid colours are fully saturated while deep colours stay deep and
+ * the soft palettes (`breathe`, `sparkle`, `glisten`, `opal`) stay light pastels instead of turning
+ * neon. HSV saturation is the wrong measure here: a light pastel can be fully saturated in HSL and
+ * still look soft, whereas maximising HSV saturation would raise its brightness to full and make every
+ * warm palette the same bright orange. Whites (`blink`, and the white stripe in `patriotic`) have no
+ * hue to saturate and stay white.
  */
 export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPaletteEntry>> = {
     cosmos: {
         colors: [
-            [55, 20, 145],
-            [110, 25, 190],
-            [30, 50, 175],
+            [46, 0, 165],
+            [111, 0, 215],
+            [0, 28, 205],
         ],
         defaultBrightnessPct: 70,
         fallbackColorTempKelvin: 4500,
@@ -46,9 +54,9 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
     },
     enchant: {
         colors: [
-            [175, 45, 235],
-            [235, 65, 175],
-            [95, 55, 225],
+            [182, 25, 255],
+            [255, 45, 181],
+            [79, 25, 255],
         ],
         defaultBrightnessPct: 75,
         fallbackColorTempKelvin: 3200,
@@ -58,7 +66,7 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
         colors: [
             [255, 85, 25],
             [255, 120, 40],
-            [220, 50, 45],
+            [255, 17, 10],
         ],
         defaultBrightnessPct: 65,
         fallbackColorTempKelvin: 2000,
@@ -87,7 +95,7 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
         colors: [
             [255, 72, 12],
             [255, 105, 20],
-            [230, 45, 8],
+            [238, 40, 0],
         ],
         defaultBrightnessPct: 65,
         fallbackColorTempKelvin: 2000,
@@ -117,7 +125,9 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
         colors: [
             [255, 220, 150],
             [200, 230, 255],
-            [255, 235, 195],
+            // Both golds sat at hue 40 and differed only in lightness, so at full saturation they
+            // would name one colour twice; this one steps ten degrees towards yellow-gold.
+            [255, 235, 130],
         ],
         defaultBrightnessPct: 85,
         fallbackColorTempKelvin: 3800,
@@ -146,15 +156,15 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
         fallbackColorTempBrightnessPct: 70,
     },
     okay: {
-        colors: [[80, 220, 100]],
+        colors: [[45, 255, 75]],
         defaultBrightnessPct: 85,
         fallbackColorTempKelvin: 4000,
         fallbackColorTempBrightnessPct: 85,
     },
     christmas: {
         colors: [
-            [220, 30, 30],
-            [0, 140, 60],
+            [255, 0, 0],
+            [0, 255, 0],
         ],
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
@@ -162,9 +172,9 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
     },
     halloween: {
         colors: [
-            [120, 220, 30],
-            [150, 40, 210],
-            [255, 120, 20],
+            [255, 165, 0],
+            [57, 255, 20],
+            [135, 0, 255],
         ],
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
@@ -172,13 +182,85 @@ export const EFFECT_PALETTES: Readonly<Record<UniversalEffectName, EffectPalette
     },
     patriotic: {
         colors: [
-            [220, 30, 30],
-            [255, 255, 255],
-            [25, 60, 200],
+            [255, 10, 10],
+            [235, 240, 255],
+            [10, 45, 255],
         ],
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 4000,
         fallbackColorTempBrightnessPct: 65,
+    },
+    easter: {
+        colors: [
+            [185, 120, 255],
+            [255, 140, 200],
+            [255, 230, 100],
+            [100, 255, 180],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 4000,
+        fallbackColorTempBrightnessPct: 65,
+    },
+    juneteenth: {
+        colors: [
+            [255, 15, 15],
+            [255, 200, 20],
+            [0, 210, 40],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3500,
+        fallbackColorTempBrightnessPct: 65,
+    },
+    marine_corps: {
+        colors: [
+            [235, 0, 0],
+            [255, 195, 15],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3000,
+        fallbackColorTempBrightnessPct: 65,
+    },
+    new_years: {
+        colors: [
+            [255, 200, 40],
+            [20, 60, 255],
+            [255, 20, 147],
+            [0, 229, 255],
+            [139, 14, 255],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3500,
+        fallbackColorTempBrightnessPct: 65,
+    },
+    st_patricks: {
+        colors: [
+            [0, 210, 45],
+            [30, 255, 90],
+            [255, 200, 20],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3200,
+        fallbackColorTempBrightnessPct: 60,
+    },
+    thanksgiving: {
+        colors: [
+            [255, 110, 0],
+            [255, 185, 20],
+            [210, 17, 0],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 2700,
+        fallbackColorTempBrightnessPct: 60,
+    },
+    valentines: {
+        colors: [
+            [255, 10, 30],
+            [255, 40, 140],
+            [255, 120, 180],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 3500,
+        fallbackColorTempBrightnessPct: 60,
     },
     prism: {
         // The complete pure hue wheel: all twelve fully saturated hues at full value, 30° apart, so

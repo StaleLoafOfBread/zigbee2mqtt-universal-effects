@@ -2,9 +2,9 @@ import {describe, expect, it} from "vitest";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
 import {DiagnosticLogger, formatExecutionReport} from "../src/diagnostics/logger.js";
-import {deduplicatePayloadForDevice} from "../src/execution/deduplication.js";
+import {deduplicatePayloadForDevice} from "../src/core/planning/deduplication.js";
 import {EffectExecutor} from "../src/execution/executor.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
 import {LogicalStateStore} from "../src/state/logical-state.js";
 import {
     createIkeaRgbBulb,
@@ -16,17 +16,17 @@ import {
 describe("Command Deduplication, Restart Semantics & Diagnostics", () => {
     it("strips already-matching properties and skips completely satisfied static commands", () => {
         const dedupPartial = deduplicatePayloadForDevice(
-            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
+            {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178},
             {state: "ON", color: {r: 10, g: 10, b: 10}, brightness: 178},
             false,
         );
         expect(dedupPartial.skipped).toBe(false);
-        expect(dedupPartial.payload).toEqual({color: {r: 55, g: 20, b: 145}});
+        expect(dedupPartial.payload).toEqual({color: {r: 46, g: 0, b: 165}});
         expect(dedupPartial.removedKeys).toContain("brightness");
 
         const dedupAll = deduplicatePayloadForDevice(
-            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
-            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
+            {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178},
+            {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178},
             false,
         );
         expect(dedupAll.skipped).toBe(true);
@@ -34,12 +34,12 @@ describe("Command Deduplication, Restart Semantics & Diagnostics", () => {
 
     it("never strips properties when turning a bulb on from OFF", () => {
         const result = deduplicatePayloadForDevice(
-            {state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178},
-            {state: "OFF", color: {r: 55, g: 20, b: 145}, brightness: 178},
+            {state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178},
+            {state: "OFF", color: {r: 46, g: 0, b: 165}, brightness: 178},
             false,
         );
         expect(result.skipped).toBe(false);
-        expect(result.payload).toEqual({state: "ON", color: {r: 55, g: 20, b: 145}, brightness: 178});
+        expect(result.payload).toEqual({state: "ON", color: {r: 46, g: 0, b: 165}, brightness: 178});
     });
 
     it("preserves explicit effect restart semantics even when effect is already active", async () => {
@@ -72,6 +72,30 @@ describe("Command Deduplication, Restart Semantics & Diagnostics", () => {
         expect(restartReport.individualCommandsSent).toBe(1);
         expect(transport.commands).toHaveLength(1);
         expect(transport.commands[0]?.payload).toEqual({effect: "cosmos"});
+    });
+
+    it("warns once when discovery finds a native effect that an animated palette overrides", async () => {
+        const hue = createNewHueBulb("0x01", "Hue A");
+        const runtime = createMockRuntime([hue]);
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: DEFAULT_CONFIG,
+            stateStore: new LogicalStateStore(),
+            transport: new RecordingTransport(),
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(hue, parseEffectRequest({effect: "prism"})!);
+        await executor.execute(hue, parseEffectRequest({effect: "prism", restart: true})!);
+        executor.invalidateCapabilityCache(hue.ieeeAddr);
+        await executor.execute(hue, parseEffectRequest({effect: "prism"})!);
+
+        const warnings = runtime.logs.filter(
+            (entry) => entry.level === "warn" && entry.message.includes("Native effect 'prism'"),
+        );
+        expect(warnings).toHaveLength(1);
+        executor.cancelEffectCycle();
     });
 
     it("marks logical state failed when command transport rejects", async () => {

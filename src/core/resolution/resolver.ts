@@ -1,18 +1,17 @@
 import {getUserDeviceOverride} from "../capabilities/overrides.js";
-import {LIGHT_STATES} from "../constants/index.js";
+import {HUE_MANUFACTURERS, LIGHT_STATES, STOP_EFFECT_COMMAND_VALUES} from "../../constants/index.js";
 import {getEffectDefinition, isAnimatedEffect} from "../effects/definitions.js";
-import type {DeviceCapabilities} from "../types/capabilities.js";
-import type {UniversalEffectsConfig} from "../types/config.js";
+import type {DeviceCapabilities} from "../../types/capabilities.js";
+import type {UniversalEffectsConfig} from "../../types/config.js";
 import type {
     EffectDefinition,
     EffectRequestParameters,
     NormalizedColor,
     PaletteSelectionStrategy,
     RenderingStrategy,
-    RgbTuple,
     UniversalEffectName,
-} from "../types/effects.js";
-import type {PhysicalCommandPayload, ResolutionExplanation, ResolutionStep, ResolvedEffectPlan} from "../types/execution.js";
+} from "../../types/effects.js";
+import type {PhysicalCommandPayload, ResolutionExplanation, ResolutionStep, ResolvedEffectPlan} from "../../types/execution.js";
 import {
     clampMireds,
     colorToPayloadValue,
@@ -43,14 +42,20 @@ export interface ResolveEffectSuccess {
 
 export type ResolveEffectOutcome = ResolveEffectSuccess | ResolveEffectFailure;
 
+function isHueDevice(capabilities: DeviceCapabilities): boolean {
+    const manufacturer = capabilities.manufacturer?.trim().toLowerCase();
+    return manufacturer !== undefined && HUE_MANUFACTURERS.some((name) => name.toLowerCase() === manufacturer);
+}
+
 /**
- * The palette a request renders with: an animated effect uses the `effect_color` supplied with the
- * request when there is one, and its own palette otherwise.
+ * True when an explicit brightness has to follow a Hue native effect command. Hue effects reset
+ * brightness when they activate, so a brightness sent alongside the effect is lost.
  */
-function resolveRequestPalette(effectDef: EffectDefinition, request: EffectRequestParameters): readonly RgbTuple[] {
-    return isAnimatedEffect(effectDef.name) && request.effectColor !== undefined
-        ? request.effectColor
-        : effectDef.palette;
+function shouldDeferBrightness(
+    capabilities: DeviceCapabilities,
+    request: EffectRequestParameters,
+): boolean {
+    return request.brightness !== undefined && isHueDevice(capabilities);
 }
 
 function resolveEffectivePaletteStrategy(
@@ -98,7 +103,9 @@ function attachCommonUserParameters(
     request: EffectRequestParameters,
     capabilities: DeviceCapabilities,
 ): void {
-    if (request.transition !== undefined) {
+    // A fade is a level-control feature: a bulb without brightness has nothing to transition, and
+    // sending the property only risks a rejected or ignored command.
+    if (request.transition !== undefined && capabilities.supportsBrightness) {
         payload.transition = request.transition;
     }
 
@@ -117,19 +124,17 @@ function tryResolveNative(
     capabilities: DeviceCapabilities,
     options: ResolveEffectOptions,
 ): ResolvedEffectPlan | undefined {
+    // Animated effects are palette cycles: a native effect would replace their colours and timing.
+    if (isAnimatedEffect(effectDef.name)) {
+        return undefined;
+    }
+
     if (!capabilities.supportedNativeEffects.includes(effectDef.name)) {
         return undefined;
     }
 
-    const animated = isAnimatedEffect(effectDef.name);
     const canAcceptColor =
         capabilities.supportsColor && capabilities.colorModifiableEffects.includes(effectDef.name);
-
-    // An animated palette needs a colour to fade between, so a native effect that cannot be tinted
-    // cannot carry it; fall through to a colour-modifiable substitute or a static colour.
-    if (animated && !canAcceptColor) {
-        return undefined;
-    }
 
     const payload: PhysicalCommandPayload = {
         state: LIGHT_STATES.ON,
@@ -146,21 +151,10 @@ function tryResolveNative(
             payload.color = colorToPayloadValue(request.color);
             selectedColor = request.color;
             userColorTookPrecedence = true;
-        } else if (!capabilities.supportsColor) {
+        } else {
+            // Either the bulb has no colour channel, or this native effect ignores colour. Report
+            // the dropped colour instead of letting the effect's own colours pass as the user's.
             unsupportedUserColor = true;
-        }
-    } else if (animated) {
-        // A palette colour takes precedence over a colour temperature: the cycle needs a colour to
-        // fade between, not a white point.
-        const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
-        selectedColor =
-            options.preselectedPaletteColor ??
-            selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
-        payload.color = colorToPayloadValue(selectedColor);
-        // The effect's default brightness applies to a native tint too, so `prism` starts at its
-        // pure hues at 100% and an explicit `brightness`/`brightness_pct` still wins.
-        if (capabilities.supportsBrightness) {
-            payload.brightness = request.brightness ?? percentToBrightness(effectDef.defaultBrightnessPct);
         }
     } else if (request.colorTempMireds !== undefined && capabilities.supportsColorTemp) {
         selectedColorTempMireds = clampMireds(request.colorTempMireds, capabilities.colorTempRange);
@@ -168,12 +162,6 @@ function tryResolveNative(
     }
 
     attachCommonUserParameters(payload, request, capabilities);
-
-    // Hue's native `effect_speed` takes the same 0-1 scale as our setting, so a Hue effect keeps
-    // its own animation in step with the palette cycle. It is only sent when explicitly requested.
-    if (animated && request.effectSpeed !== undefined) {
-        payload.effect_speed = request.effectSpeed;
-    }
 
     return {
         deviceId: capabilities.deviceId,
@@ -186,6 +174,7 @@ function tryResolveNative(
         selectedColor,
         selectedBrightness: payload.brightness,
         selectedColorTemperatureMireds: selectedColorTempMireds,
+        deferBrightness: shouldDeferBrightness(capabilities, request),
         userColorTookPrecedence,
         unsupportedUserColor,
         appliedOverrides: capabilities.appliedOverrides,
@@ -199,6 +188,10 @@ function tryResolveNativeSubstitution(
     capabilities: DeviceCapabilities,
     options: ResolveEffectOptions,
 ): ResolvedEffectPlan | undefined {
+    if (isAnimatedEffect(effectDef.name)) {
+        return undefined;
+    }
+
     const candidates = getPreferredSubstitutions(effectDef, capabilities, options.config);
 
     for (const candidate of candidates) {
@@ -209,13 +202,13 @@ function tryResolveNativeSubstitution(
         const substituteAcceptsColor =
             capabilities.supportsColor && capabilities.colorModifiableEffects.includes(candidate.substitute);
 
-        // Plan §6: Prefer honoring an explicit user color over using a native substitute that ignores it.
+        // Prefer honoring an explicit user color over a native substitute that ignores it.
         if (request.color !== undefined && capabilities.supportsColor && !substituteAcceptsColor) {
             continue;
         }
 
-        // Plan §5.2 & §7.1: If the substitute relies on tinting to approximate the requested effect,
-        // verify that it supports color modification before choosing it.
+        // If the substitute relies on tinting to approximate the requested effect, verify that it
+        // supports color modification before choosing it.
         if (candidate.requiresColorModification && !substituteAcceptsColor) {
             continue;
         }
@@ -245,7 +238,7 @@ function tryResolveNativeSubstitution(
             const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
             selectedColor =
                 options.preselectedPaletteColor ??
-                selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
+                selectPaletteColor(request.effectColor ?? effectDef.palette, paletteStrategy, options.randomFn);
             payload.color = colorToPayloadValue(selectedColor);
         }
 
@@ -254,10 +247,6 @@ function tryResolveNativeSubstitution(
         }
 
         attachCommonUserParameters(payload, request, capabilities);
-
-        if (isAnimatedEffect(effectDef.name) && request.effectSpeed !== undefined) {
-            payload.effect_speed = request.effectSpeed;
-        }
 
         return {
             deviceId: capabilities.deviceId,
@@ -270,6 +259,7 @@ function tryResolveNativeSubstitution(
             selectedColor,
             selectedBrightness: payload.brightness,
             selectedColorTemperatureMireds: selectedColorTempMireds,
+            deferBrightness: shouldDeferBrightness(capabilities, request),
             userColorTookPrecedence,
             unsupportedUserColor,
             appliedOverrides: capabilities.appliedOverrides,
@@ -280,7 +270,7 @@ function tryResolveNativeSubstitution(
     return undefined;
 }
 
-function tryResolveStaticRgb(
+function tryResolveBasicRgb(
     effectDef: EffectDefinition,
     request: EffectRequestParameters,
     capabilities: DeviceCapabilities,
@@ -293,6 +283,17 @@ function tryResolveStaticRgb(
     const payload: PhysicalCommandPayload = {
         state: LIGHT_STATES.ON,
     };
+
+    // A palette cycle ends any effect already running (a native effect supplies its own colours and
+    // timing), using the first stop value this device advertises.
+    if (isAnimatedEffect(effectDef.name)) {
+        const stopEffect = STOP_EFFECT_COMMAND_VALUES.find((value) =>
+            capabilities.advertisedEffects.includes(value),
+        );
+        if (stopEffect !== undefined) {
+            payload.effect = stopEffect;
+        }
+    }
 
     let selectedColor: NormalizedColor | undefined;
     let selectedColorTempMireds: number | undefined;
@@ -309,7 +310,7 @@ function tryResolveStaticRgb(
         const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
         selectedColor =
             options.preselectedPaletteColor ??
-            selectPaletteColor(resolveRequestPalette(effectDef, request), paletteStrategy, options.randomFn);
+            selectPaletteColor(request.effectColor ?? effectDef.palette, paletteStrategy, options.randomFn);
         payload.color = colorToPayloadValue(selectedColor);
     }
 
@@ -330,6 +331,7 @@ function tryResolveStaticRgb(
         selectedColor,
         selectedBrightness: payload.brightness,
         selectedColorTemperatureMireds: selectedColorTempMireds,
+        deferBrightness: false,
         userColorTookPrecedence,
         unsupportedUserColor: false,
         appliedOverrides: capabilities.appliedOverrides,
@@ -372,6 +374,7 @@ function tryResolveTunableWhite(
         selectedColor: undefined,
         selectedBrightness: payload.brightness,
         selectedColorTemperatureMireds: clampedMireds,
+        deferBrightness: false,
         userColorTookPrecedence: false,
         unsupportedUserColor: request.color !== undefined,
         appliedOverrides: capabilities.appliedOverrides,
@@ -408,6 +411,7 @@ function tryResolveBrightnessOnly(
         selectedColor: undefined,
         selectedBrightness: brightness,
         selectedColorTemperatureMireds: undefined,
+        deferBrightness: false,
         userColorTookPrecedence: false,
         unsupportedUserColor: request.color !== undefined,
         appliedOverrides: capabilities.appliedOverrides,
@@ -442,6 +446,7 @@ function tryResolveOnOff(
         selectedColor: undefined,
         selectedBrightness: undefined,
         selectedColorTemperatureMireds: undefined,
+        deferBrightness: false,
         userColorTookPrecedence: false,
         unsupportedUserColor: request.color !== undefined,
         appliedOverrides: capabilities.appliedOverrides,
@@ -489,8 +494,8 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
     {
         strategy: "basic_rgb",
         resolve: (effectDef, request, capabilities, options) =>
-            tryResolveStaticRgb(effectDef, request, capabilities, options),
-        describeRejection: () => "The device has no color capability, so no static color can be set.",
+            tryResolveBasicRgb(effectDef, request, capabilities, options),
+        describeRejection: () => "The device has no color capability, so no basic RGB color can be set.",
     },
     {
         strategy: "tunable_white",
@@ -515,7 +520,7 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
  * Resolves a universal effect request for a single device using the 6-tier priority order:
  * 1. Native requested effect
  * 2. Compatible alternate native effect
- * 3. Static RGB color and brightness
+ * 3. Basic RGB color and brightness
  * 4. Tunable-white color temperature and brightness
  * 5. Brightness-only approximation
  * 6. On/off-only approximation

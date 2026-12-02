@@ -6,22 +6,26 @@ import {
     EFFECT_PALETTE_LIMITS,
     EFFECT_SETTING_KEYS,
     EFFECT_SPEED_LIMITS,
+    GROUP_EFFECT_MODES,
+    GROUP_EFFECT_MODE_SET,
+    GROUP_MODE_REQUEST_KEY,
     LIGHT_PROPERTY,
     NEUTRAL_WHITE_RGB,
     STATE_TOLERANCES,
     ZIGBEE_LIMITS,
-} from "../constants/index.js";
-import type {ColorTempRange} from "../types/capabilities.js";
+} from "../../constants/index.js";
+import type {ColorTempRange} from "../../types/capabilities.js";
 import type {
     EffectMode,
     EffectRequestParameters,
+    GroupEffectMode,
     NormalizedColor,
     PaletteSelectionStrategy,
     RgbTuple,
-} from "../types/effects.js";
-import type {PhysicalCommandPayload} from "../types/execution.js";
-import type {KeyValue} from "../types/z2m.js";
-import {isFiniteNumber, isRecord} from "../utils/guards.js";
+} from "../../types/effects.js";
+import type {PhysicalCommandPayload} from "../../types/execution.js";
+import type {KeyValue} from "../../types/z2m.js";
+import {isFiniteNumber, isRecord} from "../../utils/guards.js";
 
 const HEX_COLOR_REGEX = /^#?[0-9a-f]{6}$/i;
 
@@ -42,6 +46,7 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     EFFECT_SETTING_KEYS.COLOR,
     EFFECT_SETTING_KEYS.SPEED,
     EFFECT_SETTING_KEYS.MODE,
+    GROUP_MODE_REQUEST_KEY,
 ]);
 
 function clamp(value: number, min: number, max: number): number {
@@ -235,6 +240,7 @@ interface ParsedEffectSettings {
     readonly color?: readonly RgbTuple[];
     readonly speed?: number;
     readonly mode?: EffectMode;
+    readonly groupMode?: GroupEffectMode;
     readonly error?: string;
 }
 
@@ -285,6 +291,10 @@ function isEffectMode(value: unknown): value is EffectMode {
     return typeof value === "string" && EFFECT_MODE_SET.has(value);
 }
 
+function isGroupEffectMode(value: unknown): value is GroupEffectMode {
+    return typeof value === "string" && GROUP_EFFECT_MODE_SET.has(value);
+}
+
 /**
  * Extracts the per-request animated palette settings. A malformed setting yields an error instead of
  * a silent default, so an automation cannot believe it applied a scheme the extension ignored.
@@ -311,11 +321,12 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
             return {
                 error:
                     `'${EFFECT_SETTING_KEYS.SPEED}' must be a number between ` +
-                    `${EFFECT_SPEED_LIMITS.MIN} (slowest) and ${EFFECT_SPEED_LIMITS.MAX} (fastest); ` +
-                    "values outside that range are clamped.",
+                    `${EFFECT_SPEED_LIMITS.MIN} (slowest) and ${EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX} ` +
+                    `(the dwell in minutes above ${EFFECT_SPEED_LIMITS.MAX}); values outside that ` +
+                    "range are clamped.",
             };
         }
-        speed = clamp(rawSpeed, EFFECT_SPEED_LIMITS.MIN, EFFECT_SPEED_LIMITS.MAX);
+        speed = clamp(rawSpeed, EFFECT_SPEED_LIMITS.MIN, EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX);
     }
 
     let mode: EffectMode | undefined;
@@ -329,7 +340,18 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
         mode = rawMode;
     }
 
-    return {color, speed, mode};
+    let groupMode: GroupEffectMode | undefined;
+    const rawGroupMode = payload[GROUP_MODE_REQUEST_KEY];
+    if (rawGroupMode !== undefined) {
+        if (!isGroupEffectMode(rawGroupMode)) {
+            return {
+                error: `'${GROUP_MODE_REQUEST_KEY}' must be one of ${GROUP_EFFECT_MODES.join(", ")}.`,
+            };
+        }
+        groupMode = rawGroupMode;
+    }
+
+    return {color, speed, mode, groupMode};
 }
 
 /**
@@ -361,6 +383,7 @@ export function parseEffectRequest(payload: KeyValue): EffectRequestParameters |
         effectColor: effectSettings.color,
         effectSpeed: effectSettings.speed,
         effectMode: effectSettings.mode,
+        groupMode: effectSettings.groupMode,
         effectSettingsError: effectSettings.error,
         restart: payload[LIGHT_PROPERTY.RESTART] === true,
         passthroughProperties,

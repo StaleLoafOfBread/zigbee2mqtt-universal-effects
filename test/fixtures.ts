@@ -31,6 +31,10 @@ import type {
  * names are software-defined, so they are deliberately absent: no bulb implements them natively.
  */
 export const HUE_NATIVE_EFFECTS = [
+    "none",
+    "finish_effect",
+    "stop_effect",
+    "stop_hue_effect",
     "blink",
     "breathe",
     "okay",

@@ -1,7 +1,7 @@
 import {readdirSync, readFileSync, statSync} from "node:fs";
 import path from "node:path";
-import {describe, expect, it} from "vitest";
-import {UNIVERSAL_EFFECTS} from "../src/constants/index.js";
+import {describe, expect, it, vi} from "vitest";
+import {EFFECT_CYCLE_TIMING, UNIVERSAL_EFFECTS} from "../src/constants/index.js";
 import {
     createExtension,
     createIkeaRgbBulb,
@@ -54,7 +54,7 @@ function listSourceFiles(dir: string): string[] {
     return files;
 }
 
-describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)", () => {
+describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => {
     it("keeps internal guard helpers out of the package entry point", async () => {
         const packageApi = await import("../src/index.js");
         expect(packageApi).not.toHaveProperty("isRecord");
@@ -452,11 +452,177 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         expect(dispatched).toHaveLength(2);
         expect(JSON.parse(dispatched.at(-1)!.message)).toEqual({
             state: "ON",
-            color: {r: 55, g: 20, b: 145},
+            color: {r: 46, g: 0, b: 165},
             brightness: 178,
         });
 
         await ext.stop();
+    });
+
+    it("stops every member's palette cycle when a plain group /set command arrives", async () => {
+        // Only the dwell timers are faked; the event bus reaches the handlers through setImmediate.
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(7, "Living Room", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room], {
+                palette_selection: {strategy: "first"},
+            });
+            const ext = createExtension(runtime);
+            await ext.start();
+
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Living Room/universal_effect",
+                message: JSON.stringify({effect: "christmas"}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            // Only palette steps carry a colour; the incoming group command itself is recorded too.
+            const paletteSteps = (): string[] =>
+                runtime.emittedMqttMessages
+                    .filter((message) => message.topic.endsWith("/set"))
+                    .filter((message) => JSON.parse(message.message).color !== undefined)
+                    .map((message) => message.topic);
+            const afterRequest = paletteSteps().length;
+            expect(afterRequest).toBeGreaterThan(0);
+
+            // A plain group command, such as the user dimming or setting a colour temperature,
+            // leaves the effect: no member may fire another palette step afterwards.
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Living Room/set",
+                message: JSON.stringify({state: "ON", brightness: 254, color_temp: 318}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS * 2);
+            expect(paletteSteps()).toHaveLength(afterRequest);
+
+            await ext.stop();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("stops every member's palette cycle when a plain command arrives on the group's universal_effect topic", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hueA = createNewHueBulb("0x01", "Hue A");
+            const hueB = createNewHueBulb("0x02", "Hue B");
+            const room = createMockGroup(7, "Living Room", [hueA, hueB]);
+            const runtime = createMockRuntime([hueA, hueB], [room], {
+                palette_selection: {strategy: "first"},
+            });
+            const ext = createExtension(runtime);
+            await ext.start();
+
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Living Room/universal_effect",
+                message: JSON.stringify({effect: "christmas"}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            const paletteSteps = (): number =>
+                runtime.emittedMqttMessages
+                    .filter((message) => message.topic.endsWith("/set"))
+                    .filter((message) => JSON.parse(message.message).color !== undefined).length;
+            const afterRequest = paletteSteps();
+            expect(afterRequest).toBeGreaterThan(0);
+
+            // Home Assistant sends a plain brightness command to the patched command topic.
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Living Room/universal_effect",
+                message: JSON.stringify({state: "ON", brightness: 120}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            const forwarded = runtime.emittedMqttMessages.filter(
+                (message) => message.topic === "zigbee2mqtt/Living Room/set",
+            );
+            expect(JSON.parse(forwarded.at(-1)!.message)).toEqual({state: "ON", brightness: 120});
+
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS * 2);
+            expect(paletteSteps()).toBe(afterRequest);
+
+            await ext.stop();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps cycling a group member that was running a native effect when the request arrived", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const deskLamp = createNewHueBulb("0x001788010bb15a32", "Desk Lamp");
+            const ceiling = createNewHueBulb("0x001788010bb1957d", "Office Ceiling");
+            const office = createMockGroup(5, "Office", [deskLamp, ceiling]);
+            const runtime = createMockRuntime([deskLamp, ceiling], [office], {
+                palette_selection: {strategy: "random"},
+            });
+            // Distinct per-device start colours keep the two bulbs on separate commands, as they are
+            // on real hardware, instead of collapsing into one groupcast.
+            const random = vi.spyOn(Math, "random");
+            random.mockReturnValueOnce(0).mockReturnValueOnce(0.99);
+            // The desk lamp was running the bulb's own sunbeam effect when the request arrived.
+            runtime.physicalStates.set(deskLamp.ID, {
+                state: "ON",
+                effect: "sunbeam",
+                brightness: 254,
+                color: {h: 31, hue: 31, s: 85, saturation: 85, x: 0.2195, y: 0.2472},
+                color_mode: "xy",
+                color_temp: 389,
+            });
+            runtime.physicalStates.set(ceiling.ID, {
+                state: "ON",
+                effect: "none",
+                brightness: 254,
+                color_mode: "color_temp",
+                color_temp: 389,
+            });
+
+            const ext = createExtension(runtime);
+            await ext.start();
+
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Office/universal_effect",
+                message: JSON.stringify({effect: "christmas"}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+            random.mockRestore();
+
+            // The reports Zigbee2MQTT really publishes: the stale native effect first, then the stop
+            // value once the bulb has applied our command.
+            await runtime.simulateEntityStatePublish(deskLamp, {
+                state: "ON",
+                effect: "sunbeam",
+                brightness: 254,
+                color: {h: 31, hue: 31, s: 85, saturation: 85, x: 0.2195, y: 0.2472},
+                color_mode: "xy",
+                color_temp: 389,
+            });
+            await runtime.simulateEntityStatePublish(deskLamp, {
+                state: "ON",
+                effect: "none",
+                brightness: 254,
+                color: {h: 0, hue: 0, s: 98, saturation: 98, x: 0.6795, y: 0.301},
+                color_mode: "xy",
+                color_temp: 179,
+            });
+
+            const deskSteps = (): number =>
+                runtime.emittedMqttMessages.filter((message) => message.topic === "zigbee2mqtt/Desk Lamp/set")
+                    .length;
+            const before = deskSteps();
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS * 2);
+            expect(deskSteps()).toBeGreaterThan(before);
+
+            await ext.stop();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
     });
 
     it("logs a thrown publish from the deduplicated-report path instead of dropping it", async () => {
@@ -590,7 +756,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification (§14.6)
         await ext.stop();
     });
 
-    it("confines animation timers to the christmas scheduler across the src/ tree (§14.6)", () => {
+    it("confines animation timers to the christmas scheduler across the src/ tree", () => {
         const srcRoot = path.resolve(process.cwd(), "src");
         const files = listSourceFiles(srcRoot);
         expect(files.length).toBeGreaterThan(10);

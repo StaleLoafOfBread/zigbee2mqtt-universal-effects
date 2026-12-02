@@ -4,17 +4,17 @@ A TypeScript Zigbee2MQTT external extension providing a consistent, device-indep
 
 ## Features
 
-- **Universal Effects Interface**: Exposes the same 19 effects (`cosmos`, `underwater`, `sunbeam`, `enchant`, `sunset`, `sunrise`, `candle`, `fireplace`, `sparkle`, `opal`, `glisten`, `colorloop`, `blink`, `breathe`, `okay`, `christmas`, `halloween`, `patriotic`, and `prism`) to Home Assistant for every supported light and light group, alongside any effects the device already exposes.
+- **Universal Effects Interface**: Exposes the same 26 effects (`cosmos`, `underwater`, `sunbeam`, `enchant`, `sunset`, `sunrise`, `candle`, `fireplace`, `sparkle`, `opal`, `glisten`, `colorloop`, `blink`, `breathe`, `okay`, `christmas`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`) to Home Assistant for every supported light and light group, alongside any effects the device already exposes.
 - **Dynamic Capability Discovery & Firmware Overrides**: Inspects Zigbee2MQTT exposes and metadata dynamically, with narrow version-aware overrides (including Philips Hue `9290012573A` firmware `< 1.122.2`).
-- **6-Tier Effect Resolution**: Resolves each request in priority order: native effect → compatible native substitute → static RGB → tunable-white color temperature → brightness-only → on/off-only.
+- **6-Tier Effect Resolution**: Resolves each request in priority order: native effect → compatible native substitute → basic RGB → tunable-white color temperature → brightness-only → on/off-only.
 - **User Parameter Precedence**: Explicit user colors (RGB, XY, HS, hex, and color temperature), brightness, and transition always override effect defaults and disable random palette selection for that request.
 - **Group Optimization & Deduplication**: Partitions mixed groups into compatible execution sets, uses native Zigbee groupcast commands whenever safe, keeps random palette selection group-consistent by default, and eliminates redundant commands without breaking explicit restarts.
 - **Logical Effect State Normalization**: Preserves the user's requested logical effect in Home Assistant via Zigbee2MQTT's `adjustMessageBeforePublish` hook without mutating internal physical device state or causing MQTT loops.
-- **Animated Palettes, Nothing Else**: Every effect is a single static command except `christmas`, `halloween`, `patriotic`, and `prism`, which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace. No flickering, and no periodic colour or brightness updates for any other effect.
+- **Animated Palettes, Nothing Else**: Every effect is a single static command except the eleven holiday and spectrum palettes (`christmas`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`), which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace. No flickering, and no periodic colour or brightness updates for any other effect.
 
 ## Architecture & API Investigation
 
-See [docs/z2m-api-investigation.md](./docs/z2m-api-investigation.md) for the full Zigbee2MQTT 2.x external extension API analysis, hook usage, and documented limitations.
+See [docs/z2m-api-investigation.md](./docs/z2m-api-investigation.md) for the full Zigbee2MQTT 2.x external extension API analysis, hook usage, and documented limitations, and [docs/design-notes.md](./docs/design-notes.md) for the invariants the implementation relies on.
 
 ## Effect Mapping
 
@@ -83,20 +83,29 @@ mosquitto_sub -v -t 'homeassistant/light/+/+/config' -W 2 | grep command_topic
 
 A `command_topic` ending in `/universal_effect` is patched; one ending in `/set` is not.
 
-### Animated palette effects (`christmas`, `halloween`, `patriotic`, `prism`)
+### Animated palette effects (the holiday and spectrum palettes)
 
-Four effects cycle their palette instead of sending a single static command. A request gives each
+Eleven effects cycle their palette instead of sending a single static command. A request gives each
 bulb a random colour from the palette, then lets it wait a random 1–30 minutes before fading to
 another colour from that palette over a 15–30 second `transition`, and repeats indefinitely. The
-next colour is always a palette colour other than the one the bulb is showing, so `christmas` (two
-colours) simply alternates, `halloween` and `patriotic` never repeat a colour back to back, and
-`prism` cycles the complete 12-hue pure colour wheel by default.
+next colour is always a palette colour other than the one the bulb is showing, so a two-colour
+palette such as `christmas` or `marine_corps` simply alternates, the three- and five-colour ones
+never repeat a colour back to back, and `prism` cycles the complete 12-hue pure colour wheel by
+default. Every holiday palette the automation used to draw by hand in Home Assistant lives here now,
+so a holiday theme is one effect name instead of a palette and a rotation loop.
 
 | Effect | Palette |
 | --- | --- |
 | `christmas` | red, green |
 | `halloween` | slime green, purple, orange |
 | `patriotic` | red, white, blue |
+| `easter` | violet, rose, yellow, spring green |
+| `juneteenth` | red, amber, green |
+| `marine_corps` | scarlet, gold |
+| `new_years` | gold, blue, rose, cyan, violet |
+| `st_patricks` | two greens, gold |
+| `thanksgiving` | orange, amber, red |
+| `valentines` | red, rose, pink |
 | `prism` | 12 pure hues — red, orange, yellow, chartreuse, green, spring green, cyan, azure, blue, violet, magenta, rose — or the request's `effect_color` |
 
 ```bash
@@ -112,27 +121,32 @@ as easily as `prism`:
 | Setting | Meaning |
 | --- | --- |
 | `effect_color` | 2–16 colours replacing the palette, each `[r, g, b]`, `{"r": 40, "g": 90, "b": 255}`, or a `#rrggbb` hex string. |
-| `effect_speed` | Hue-style speed (`0`–`1`, default `0.5`): `0` is slowest, `1` is fastest. It scales the dwell and the fade — `0.5` keeps the 1–30 minute dwell and 15–30 second fade, `0` stretches them to a quarter speed, `1` runs them four times faster. Out-of-range numbers are clamped. On a native or substituted Hue effect it is also sent to the bulb as `effect_speed`, so the bulb's own animation keeps pace. |
-| `effect_mode` | `random` (default) picks any palette colour other than the current one; `sequence` walks the palette in order and wraps. |
+| `effect_speed` | Hue-style speed (`0`–`1`, default `0.5`): `0` is slowest, `1` is fastest. It scales the dwell and the fade — `0.5` keeps the 1–30 minute dwell and 15–30 second fade, `0` stretches them to a quarter speed, `1` runs them four times faster. Above `1` it is a special mode: the value is the dwell itself, in minutes (`2` steps every two minutes, up to `60`), with the fade held at its fastest. Out-of-range numbers are clamped. It only changes the extension's schedule and is never sent to the bulb. |
+| `effect_mode` | `random` (default) shows the palette colour the fewest bulbs in the room are currently showing — it counts live colours on every step, not a history, and a lone bulb's room is just itself — breaking ties randomly, so the group spreads across the palette; `sequence` walks the palette in order and wraps. Neither repeats the colour already showing. A group larger than its palette must reuse colours. |
 
 A malformed setting is logged and the request sends nothing, so a broken automation can never leave
 the bulbs on a half-applied scheme. These keys are consumed by the extension and never forwarded to
 the bulb as light command properties.
 
 - Every bulb keeps its own start colour and its own schedule, so a group does not flip in lockstep.
-  Group-consistent palette selection does not apply to animated palettes.
+  Group-consistent palette selection does not apply to animated palettes. In `random` mode each
+  step counts the colours the group is currently showing, so the bulbs spread across the palette
+  even though they step at different times.
 - Every animated palette defaults to 100% brightness. Pass `brightness` (0–254) or
-  `brightness_pct` (0–100) with the request to dim it; the override survives every cycle step, on a
-  static colour or a native Hue effect alike.
-- On Philips Hue the bulb's own dynamic effect supplies the motion while the extension supplies the
-  colour. `prism` runs the bulb's native `prism` effect on current firmware; legacy `9290012573A`
-  firmware cannot tint `prism`, so it substitutes a native `opal` through the firmware override.
-  `christmas` and `patriotic` run a native `sparkle`, `halloween` a native `fireplace`, and each new
-  palette colour re-tints that effect. Bulbs without a colour-modifiable native effect keep the
-  static-colour cycle. Enable the device's `hue_native_control` option so the effect, colour, and
-  `effect_speed` arrive as one atomic command; `effect_color_mode` can stay at its default `stop`
-  because the extension re-sends the effect with every colour.
--   The Hue names are easy to confuse. Zigbee2MQTT's `effect_color_mode` is a **per-device option**
+  `brightness_pct` (0–100) with the request to dim it; the override rides with every palette colour,
+  so no follow-up command is needed. A native Hue effect requested on its own (for example
+  `cosmos`) resets brightness when it activates, so an explicit brightness there is sent once the
+  bulb reports the effect instead.
+- All eleven palettes are software colour cycles on every bulb, Hue included: the holiday and
+  spectrum effects never activate a native effect (or a substitute), because a
+  native effect brings its own colours and timing and would replace the palette and its schedule.
+  Each request stops any effect that is running, then sets the palette colour directly, so the
+  colours stay exactly as defined. On Philips Hue this needs no `hue_native_control`; that option is
+  only for the bulb's own effects, which still work normally when requested by name.
+- Palette cycling and native control are separate. Enabling a device's `hue_native_control` lets a
+  request such as `cosmos` arrive as one atomic native-effect command; the palette effects above
+  never use that path.
+- The Hue names are easy to confuse. Zigbee2MQTT's `effect_color_mode` is a **per-device option**
   (`stop` or `update`) for what a manual colour change does to an active effect, not a request
   setting, and there is no Hue `effect_mode` at all — `effect_mode` here is this extension's
   random/sequence choice. The native `effect_color` input sets one base colour of the running
@@ -155,6 +169,7 @@ Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z
 ```json
 {
   "enabled": true,
+  "effect_group_mode": "individual_distinct",
   "palette_selection": {
     "strategy": "random",
     "group_consistent": true
@@ -177,6 +192,36 @@ Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z
   "group_overrides": {}
 }
 ```
+
+#### `effect_group_mode`
+
+How a request addressed to a Zigbee group is executed. A request to a single bulb always resolves for
+that bulb alone.
+
+| Value | What reaches the bulbs |
+| --- | --- |
+| `group_common` | Every member is resolved against the capabilities they all share, the lowest common solution, and the group gets one Zigbee group command. A Hue bulb beside a plain RGB bulb renders the same plain colour instead of its own native effect. Animated palettes cycle as one schedule, so every step is a single group command. |
+| `group_best` | Each bulb is resolved on its own and a group command is used only where the resolved payloads already match, so a member that can render a richer effect keeps it. This is how groups ran before `individual_distinct` became the default. |
+| `individual_distinct` (default) | Every member is commanded individually, even where one group command would have worked, and the animated palettes keep members on distinct colours while the palette has a free one, so two bulbs only share a colour once the group is larger than the palette. Static effects such as `cosmos` keep the `group_best` behaviour, because one colour per bulb leaves nothing to coordinate. |
+
+`group_common` needs `group_optimization.prefer_zigbee_group_commands`; with group commands disabled it
+falls back to per-device resolution.
+
+A single request can override the configured mode with `effect_group_mode` in its payload. That is
+how one automation keeps a multi-bulb fixture in sync and then gives the rest of the room its own
+colours as a second call:
+
+```bash
+# One group command, so every bulb in the fixture steps together.
+mosquitto_pub -t 'zigbee2mqtt/Family Room/universal_effect' \
+  -m '{"effect": "christmas", "effect_group_mode": "group_common"}'
+# Then the bulbs outside the fixture, each on its own colour.
+mosquitto_pub -t 'zigbee2mqtt/Jellyfish Lamp/universal_effect' \
+  -m '{"effect": "christmas", "effect_group_mode": "individual_distinct"}'
+```
+
+Home Assistant publishes an effect straight to the universal effect topic only when the discovery
+config is patched, so a script passes this key with `mqtt.publish`; `light.turn_on` cannot carry it.
 
 ### Diagnosing a device
 
@@ -214,7 +259,7 @@ The extension sends no light commands in response, and publishes the answer to `
         "steps": [
           {"strategy": "native", "outcome": "rejected", "reason": "The device exposes no native effect list."},
           {"strategy": "native_substitution", "outcome": "rejected", "reason": "No supported native effect is available to substitute."},
-          {"strategy": "basic_rgb", "outcome": "rejected", "reason": "The device has no color capability, so no static color can be set."},
+          {"strategy": "basic_rgb", "outcome": "rejected", "reason": "The device has no color capability, so no basic RGB color can be set."},
           {"strategy": "tunable_white", "outcome": "rejected", "reason": "The device has no color temperature capability."},
           {"strategy": "brightness_only", "outcome": "selected"}
         ]
@@ -245,3 +290,16 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+The source is two modules in one extension, with the dependency pointing one way:
+
+- **`src/core/` — translation.** Effect definitions and palettes, capability discovery and
+  overrides, palette choice, tier resolution, and batch planning/deduplication. Pure: no timers, no
+  MQTT, no Zigbee2MQTT state, no logging. `src/core/index.ts` is its public surface and it can be
+  tested without a runtime.
+- **The runtime.** `src/execution/` (command transport, capability cache, palette cycle),
+  `src/state/`, `src/extension/` and `src/diagnostics/` own Zigbee2MQTT and Home Assistant and call
+  into `src/core/`, never the reverse.
+
+Everything still ships as the single `dist/universal-light-effects.mjs` bundle; `test/modules.test.ts`
+enforces the boundary.

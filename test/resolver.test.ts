@@ -1,9 +1,9 @@
 import {describe, expect, it} from "vitest";
-import {discoverDeviceCapabilities} from "../src/capabilities/discovery.js";
+import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
-import {parseEffectRequest} from "../src/resolution/color.js";
-import {resolveEffectForDevice} from "../src/resolution/resolver.js";
+import {parseEffectRequest} from "../src/core/resolution/color.js";
+import {resolveEffectForDevice} from "../src/core/resolution/resolver.js";
 import {
     createBrightnessOnlyBulb,
     createIkeaRgbBulb,
@@ -14,7 +14,7 @@ import {
     createTunableWhiteBulb,
 } from "./fixtures.js";
 
-describe("Effect Resolution Priority (§14.2)", () => {
+describe("Effect Resolution Priority", () => {
     const firstStrategyConfig = validateConfig({
         palette_selection: {strategy: "first", group_consistent: true},
     });
@@ -30,6 +30,23 @@ describe("Effect Resolution Priority (§14.2)", () => {
         expect(res.plan.renderingStrategy).toBe("native");
         expect(res.plan.physicalEffect).toBe("cosmos");
         expect(res.plan.payload).toEqual({state: "ON", effect: "cosmos"});
+    });
+
+    it("Tier 1: reports an explicit colour the native effect cannot take", () => {
+        const ikea = createIkeaRgbBulb("0x01", "IKEA RGB", ["colorloop"]);
+        const caps = discoverDeviceCapabilities(ikea, firstStrategyConfig);
+        const req = parseEffectRequest({effect: "colorloop", rgb_color: [255, 0, 0]})!;
+        const res = resolveEffectForDevice(req, caps, {config: firstStrategyConfig});
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("native");
+        expect(res.plan.physicalEffect).toBe("colorloop");
+        // The bulb can show colour, but colorloop ignores it. The report has to say the request's
+        // colour was dropped instead of letting the effect's own colours pass as the user's.
+        expect(res.plan.unsupportedUserColor).toBe(true);
+        expect(res.plan.userColorTookPrecedence).toBe(false);
+        expect(res.plan.payload.color).toBeUndefined();
     });
 
     it("Tier 2: resolves all 6 legacy Hue native substitutions with palette tinting", () => {
@@ -58,7 +75,7 @@ describe("Effect Resolution Priority (§14.2)", () => {
         }
     });
 
-    it("Tier 1: tints a current Hue bulb's native prism effect with the palette", () => {
+    it("renders prism as a plain colour cycle on Hue, never a native effect", () => {
         const hue = createNewHueBulb();
         const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
         const res = resolveEffectForDevice(parseEffectRequest({effect: "prism"})!, caps, {
@@ -67,62 +84,39 @@ describe("Effect Resolution Priority (§14.2)", () => {
 
         expect(res.ok).toBe(true);
         if (!res.ok) return;
-        expect(res.plan.renderingStrategy).toBe("native");
-        expect(res.plan.physicalEffect).toBe("prism");
+        // A native effect supplies its own colours and timing, so prism never uses one: the bulb
+        // is set to a plain palette colour and any effect already running is stopped.
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
+        expect(res.plan.physicalEffect).toBeNull();
         expect(res.plan.payload).toEqual({
             state: "ON",
-            effect: "prism",
+            effect: "stop_hue_effect",
             color: {r: 255, g: 0, b: 0},
             brightness: 254,
         });
     });
 
-    it("Tier 2: gives a legacy Hue bulb a colour-modifiable native effect for every animated palette", () => {
-        const legacyHue = createLegacyHueBulb();
-        const caps = discoverDeviceCapabilities(legacyHue, firstStrategyConfig);
+    it("renders every animated palette as a plain colour cycle, never a native effect", () => {
+        for (const createBulb of [createNewHueBulb, createLegacyHueBulb]) {
+            const caps = discoverDeviceCapabilities(createBulb(), firstStrategyConfig);
 
-        const expectedPairs: ReadonlyArray<readonly [string, string]> = [
-            ["christmas", "sparkle"],
-            ["halloween", "fireplace"],
-            ["patriotic", "sparkle"],
-            ["prism", "opal"],
-        ];
+            for (const effect of ["christmas", "halloween", "patriotic", "prism"] as const) {
+                const res = resolveEffectForDevice(parseEffectRequest({effect})!, caps, {
+                    config: firstStrategyConfig,
+                });
 
-        for (const [requested, expectedPhysical] of expectedPairs) {
-            const res = resolveEffectForDevice(parseEffectRequest({effect: requested})!, caps, {
-                config: firstStrategyConfig,
-            });
-
-            expect(res.ok).toBe(true);
-            if (!res.ok) continue;
-            expect(res.plan.renderingStrategy).toBe("native_substitution");
-            expect(res.plan.physicalEffect).toBe(expectedPhysical);
-            expect(res.plan.payload.effect).toBe(expectedPhysical);
-            expect(res.plan.payload.color).toBeDefined();
+                expect(res.ok).toBe(true);
+                if (!res.ok) continue;
+                // A native effect (or substitute) would replace the palette with its own colours.
+                expect(res.plan.renderingStrategy).toBe("basic_rgb");
+                expect(res.plan.physicalEffect).toBeNull();
+                expect(res.plan.payload.effect).toBe("stop_hue_effect");
+                expect(res.plan.payload.color).toBeDefined();
+            }
         }
     });
 
-    it("Tier 2: substitutes a native motion effect on current Hue bulbs too", () => {
-        const hue = createNewHueBulb();
-        const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
-
-        for (const [requested, expectedPhysical] of [
-            ["christmas", "sparkle"],
-            ["halloween", "fireplace"],
-            ["patriotic", "sparkle"],
-        ] as const) {
-            const res = resolveEffectForDevice(parseEffectRequest({effect: requested})!, caps, {
-                config: firstStrategyConfig,
-            });
-
-            expect(res.ok).toBe(true);
-            if (!res.ok) continue;
-            expect(res.plan.renderingStrategy).toBe("native_substitution");
-            expect(res.plan.physicalEffect).toBe(expectedPhysical);
-        }
-    });
-
-    it("tints a native Hue effect with the colours supplied in effect_color", () => {
+    it("uses the colours supplied in effect_color for an animated palette", () => {
         const hue = createNewHueBulb();
         const caps = discoverDeviceCapabilities(hue, firstStrategyConfig);
         const res = resolveEffectForDevice(
@@ -133,11 +127,11 @@ describe("Effect Resolution Priority (§14.2)", () => {
 
         expect(res.ok).toBe(true);
         if (!res.ok) return;
-        expect(res.plan.renderingStrategy).toBe("native");
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
         expect(res.plan.payload.color).toEqual({r: 0, g: 255, b: 0});
     });
 
-    it("Tier 3: falls back to static RGB and default brightness when no native effect applies", () => {
+    it("Tier 3: falls back to basic RGB and default brightness when no native effect applies", () => {
         const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
         const caps = discoverDeviceCapabilities(ikea, firstStrategyConfig);
         const req = parseEffectRequest({effect: "cosmos"})!;
@@ -148,7 +142,7 @@ describe("Effect Resolution Priority (§14.2)", () => {
         expect(res.plan.renderingStrategy).toBe("basic_rgb");
         expect(res.plan.physicalEffect).toBeNull();
         expect(res.plan.payload.effect).toBeUndefined();
-        expect(res.plan.payload.color).toEqual({r: 55, g: 20, b: 145});
+        expect(res.plan.payload.color).toEqual({r: 46, g: 0, b: 165});
         expect(res.plan.payload.brightness).toBe(178); // 70% of 254
     });
 
@@ -188,6 +182,27 @@ describe("Effect Resolution Priority (§14.2)", () => {
         if (!res.ok) return;
         expect(res.plan.renderingStrategy).toBe("on_off");
         expect(res.plan.payload).toEqual({state: "ON"});
+    });
+
+    it("sends a requested transition only to bulbs that have level control", () => {
+        const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
+        const ikeaCaps = discoverDeviceCapabilities(ikea, firstStrategyConfig);
+        const ikeaRes = resolveEffectForDevice(
+            parseEffectRequest({effect: "cosmos", transition: 5})!,
+            ikeaCaps,
+            {config: firstStrategyConfig},
+        );
+        expect(ikeaRes.ok && ikeaRes.plan.payload.transition).toBe(5);
+
+        // Without brightness there is no level control to fade, so the property is omitted entirely.
+        const onOff = createOnOffLight();
+        const onOffCaps = discoverDeviceCapabilities(onOff, firstStrategyConfig);
+        const onOffRes = resolveEffectForDevice(
+            parseEffectRequest({effect: "fireplace", transition: 5})!,
+            onOffCaps,
+            {config: firstStrategyConfig},
+        );
+        expect(onOffRes.ok && onOffRes.plan.payload).toEqual({state: "ON"});
     });
 
     it("fails cleanly on unsupported effect names or non-light devices", () => {
