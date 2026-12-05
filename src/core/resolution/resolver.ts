@@ -344,8 +344,11 @@ function tryResolveBasicRgb(
     const usesPaletteCycle = effectDef.paletteCycle !== undefined;
     let overlayEffect: string | undefined;
     if (usesPaletteCycle) {
+        // A request names the overlay explicitly; otherwise the effect's own default (`glisten`
+        // for `hanukkah`) applies where the bulb can run it, and `effect_overlay: "none"`
+        // resolves to no overlay so the cycle stops any running effect instead.
         overlayEffect = resolveOverlayEffect(
-            request.effectOverlay,
+            request.effectOverlay ?? effectDef.paletteCycle?.defaultOverlay,
             capabilities,
             options.config,
             options.effectDefinitions,

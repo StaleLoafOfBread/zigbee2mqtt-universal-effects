@@ -57,9 +57,11 @@ lives in `src/constants/index.ts`.
 - Only the holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`,
   `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, `prism` —
   `ANIMATED_EFFECT_NAMES`) change over time. Every other effect is exactly one command.
-- They are always `basic_rgb`: resolution never activates a native effect for them, because a native
-  effect brings its own colours and timing and would replace the palette. An effect already running
-  is stopped first, using the first stop value the bulb advertises.
+- They are always `basic_rgb`: resolution never activates a native effect of the effect's own,
+  because a native effect brings its own colours and timing and would replace the palette. An effect
+  already running is stopped first, using the first stop value the bulb advertises, unless the
+  request names a colour-modifiable `effect_overlay` — or the effect defaults to one, as `hanukkah`
+  does with `glisten` — which then plays its motion over the palette colours.
 - Each step rebuilds its payload from the plan's payload, so brightness, passthrough properties and
   the effect stop survive every step; only the colour and colour temperature are replaced.
 - The project's only timers live in `src/execution/palette-cycle.ts`: one per device, or one per

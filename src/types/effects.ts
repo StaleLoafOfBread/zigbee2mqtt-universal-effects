@@ -67,6 +67,11 @@ export interface PaletteCycleConfig {
     readonly palette?: readonly RgbTuple[];
     readonly defaultSpeed?: number;
     readonly defaultMode?: EffectMode;
+    /**
+     * Colour-modifiable native effect layered onto the cycle when the request names no
+     * `effect_overlay`, so the hardware adds its own motion to the palette colours.
+     */
+    readonly defaultOverlay?: string;
 }
 
 export interface EffectCatalogSubstitution {

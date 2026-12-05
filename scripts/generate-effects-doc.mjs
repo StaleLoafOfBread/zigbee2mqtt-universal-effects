@@ -266,6 +266,14 @@ function resolutionOrder(definition) {
 
 function nativeTint(definition) {
     if (isPaletteCycleOnly(definition)) {
+        const defaultOverlay = definition.paletteCycle?.defaultOverlay;
+        if (defaultOverlay !== undefined) {
+            return (
+                `Layered: the cycle also runs ${code(defaultOverlay)} on bulbs that advertise it as ` +
+                "colour-modifiable, so its hardware motion plays over the palette colours. A request's " +
+                '`effect_overlay` replaces it, and `effect_overlay: "none"` turns it off.'
+            );
+        }
         return "Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first.";
     }
     if (!definition.supportsColorOverrideWithNative) {
@@ -310,7 +318,10 @@ function buildNotes() {
             "palette colour the fewest bulbs in the room are showing (ties broken at random), and " +
             "it is never the one already showing. Every step re-sends the plan's full payload, so the " +
             "brightness, passthrough properties and effect stop survive the cycle. None of them " +
-            "activates a native effect: they set plain colours and stop any effect already running.",
+            "activates its own native effect: they set plain colours and stop any effect already " +
+            "running. A request can still layer a colour-modifiable native effect on top with " +
+            "`effect_overlay` (and `hanukkah` does that by default with `glisten`), which then plays " +
+            "its own motion over the palette colours.",
         "- **Palette overrides.** A request can replace an animated palette with " +
             `${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours via ` +
             '`effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the ' +
@@ -432,7 +443,12 @@ function buildEffectSection(definition) {
                 `\`effect_color\` (${EFFECT_PALETTE_LIMITS.MIN_COLORS}\u2013` +
                     `${EFFECT_PALETTE_LIMITS.MAX_COLORS} colours), \`effect_speed\` ` +
                     `(${EFFECT_SPEED_LIMITS.MIN}\u2013${EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX}), ` +
-                    `\`effect_mode\` (${EFFECT_MODES.map(code).join(" or ")})`,
+                    `\`effect_mode\` (${EFFECT_MODES.map(code).join(" or ")}), ` +
+                    "`effect_overlay` (" +
+                    (definition.paletteCycle?.defaultOverlay !== undefined
+                        ? `default ${code(definition.paletteCycle.defaultOverlay)}`
+                        : "optional") +
+                    ")",
             ),
         );
     }

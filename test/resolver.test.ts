@@ -306,6 +306,58 @@ describe("Animated Palette Overlay Resolution", () => {
         expect(ikeaRes.plan.payload.effect).toBeUndefined();
         expect(ikeaRes.plan.payload.effect_speed).toBeUndefined();
     });
+
+    it("layers hanukkah's default glisten overlay unless the request names another", () => {
+        const hueCaps = discoverDeviceCapabilities(createNewHueBulb(), DEFAULT_CONFIG);
+        const defaulted = resolveEffectForDevice(parseEffectRequest({effect: "hanukkah"})!, hueCaps, {
+            config: DEFAULT_CONFIG,
+        });
+
+        expect(defaulted.ok).toBe(true);
+        if (!defaulted.ok) return;
+        expect(defaulted.plan.renderingStrategy).toBe("basic_rgb");
+        expect(defaulted.plan.physicalEffect).toBe("glisten");
+        expect(defaulted.plan.payload.effect).toBe("glisten");
+
+        const overridden = resolveEffectForDevice(
+            parseEffectRequest({effect: "hanukkah", effect_overlay: "sunbeam"})!,
+            hueCaps,
+            {config: DEFAULT_CONFIG},
+        );
+
+        expect(overridden.ok).toBe(true);
+        if (!overridden.ok) return;
+        expect(overridden.plan.payload.effect).toBe("sunbeam");
+
+        const ikeaCaps = discoverDeviceCapabilities(createIkeaRgbBulb("0x01", "IKEA", []), DEFAULT_CONFIG);
+        const plain = resolveEffectForDevice(parseEffectRequest({effect: "hanukkah"})!, ikeaCaps, {
+            config: DEFAULT_CONFIG,
+        });
+
+        expect(plain.ok).toBe(true);
+        if (!plain.ok) return;
+        expect(plain.plan.physicalEffect).toBeNull();
+        expect(plain.plan.payload.effect).toBeUndefined();
+    });
+
+    it("turns hanukkah's default glisten overlay off with effect_overlay none", () => {
+        const hueCaps = discoverDeviceCapabilities(createNewHueBulb(), DEFAULT_CONFIG);
+        const res = resolveEffectForDevice(
+            parseEffectRequest({effect: "hanukkah", effect_overlay: "none"})!,
+            hueCaps,
+            {config: DEFAULT_CONFIG},
+        );
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
+        expect(res.plan.physicalEffect).toBeNull();
+        expect(res.plan.payload.effect).toBe("stop_hue_effect");
+        expect(res.plan.payload.effect_speed).toBeUndefined();
+        // The cycle still runs: the palette colour is sent, only the overlay is gone.
+        expect(res.plan.usesPaletteCycle).toBe(true);
+        expect(res.plan.payload.color).toBeDefined();
+    });
 });
 
 describe("Fallback Palette Cycle Resolution", () => {

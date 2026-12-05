@@ -10,7 +10,7 @@ A TypeScript Zigbee2MQTT external extension providing a consistent, device-indep
 - **User Parameter Precedence**: Explicit user colors (RGB, XY, HS, hex, and color temperature), brightness, and transition always override effect defaults and disable random palette selection for that request.
 - **Group Optimization & Deduplication**: Partitions mixed groups into compatible execution sets, uses native Zigbee groupcast commands whenever safe, keeps random palette selection group-consistent by default, and eliminates redundant commands without breaking explicit restarts.
 - **Logical Effect State Normalization**: Preserves the user's requested logical effect in Home Assistant via Zigbee2MQTT's `adjustMessageBeforePublish` hook without mutating internal physical device state or causing MQTT loops.
-- **Animated Palettes, Nothing Else**: Every effect is a single static command except the twelve holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`), which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace. No flickering, and no periodic colour or brightness updates for any other effect.
+- **Animated Palettes, Nothing Else**: Every effect is a single static command except the twelve holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`), which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace, and `effect_overlay` layers a colour-modifiable native effect over a cycle (`hanukkah` defaults to `glisten` for its candle shimmer). No flickering, and no periodic colour or brightness updates for any other effect.
 
 ## Architecture & API Investigation
 
@@ -97,7 +97,7 @@ so a holiday theme is one effect name instead of a palette and a rotation loop.
 | Effect | Palette |
 | --- | --- |
 | `christmas` | red, green |
-| `hanukkah` | deep blue, sky blue, candle white |
+| `hanukkah` | deep blue, sky blue |
 | `halloween` | slime green, purple, orange |
 | `patriotic` | red, white, blue |
 | `easter` | violet, rose, yellow, spring green |
@@ -124,6 +124,8 @@ as easily as `prism`:
 | `effect_color` | 2–16 colours replacing the palette, each `[r, g, b]`, `{"r": 40, "g": 90, "b": 255}`, or a `#rrggbb` hex string. |
 | `effect_speed` | Hue-style speed (`0`–`1`, default `0.5`): `0` is slowest, `1` is fastest. It scales the dwell and the fade — `0.5` keeps the 1–30 minute dwell and 15–30 second fade, `0` stretches them to a quarter speed, `1` runs them four times faster. Above `1` it is a special mode: the value is the dwell itself, in minutes (`2` steps every two minutes, up to `60`), with the fade held at its fastest. Out-of-range numbers are clamped. It only changes the extension's schedule and is never sent to the bulb. |
 | `effect_mode` | `random` (default) shows the palette colour the fewest bulbs in the room are currently showing — it counts live colours on every step, not a history, and a lone bulb's room is just itself — breaking ties randomly, so the group spreads across the palette; `sequence` walks the palette in order and wraps. Neither repeats the colour already showing. A group larger than its palette must reuse colours. |
+| `effect_overlay` | A colour-modifiable native effect layered over the cycle, such as `sunbeam`, `candle`, or `glisten`. Every step re-sends it with the new palette colour, so the bulb's own shimmer or flicker keeps running while the colour changes underneath. A bulb that advertises no such effect stops any running effect instead. `none` disables an effect's built-in overlay — `hanukkah` defaults to `glisten`. |
+| `effect_overlay_speed` | `0`–`1` (clamped), forwarded to the bulb as the overlay's own `effect_speed`. It is ignored when no overlay applies, and never affects the extension's dwell and fade — use `effect_speed` for that. |
 
 A malformed setting is logged and the request sends nothing, so a broken automation can never leave
 the bulbs on a half-applied scheme. These keys are consumed by the extension and never forwarded to
@@ -139,11 +141,14 @@ the bulb as light command properties.
   `cosmos`) resets brightness when it activates, so an explicit brightness there is sent once the
   bulb reports the effect instead.
 - All twelve palettes are software colour cycles on every bulb, Hue included: the holiday and
-  spectrum effects never activate a native effect (or a substitute), because a
+  spectrum effects never activate a native effect (or a substitute) of their own, because a
   native effect brings its own colours and timing and would replace the palette and its schedule.
   Each request stops any effect that is running, then sets the palette colour directly, so the
-  colours stay exactly as defined. On Philips Hue this needs no `hue_native_control`; that option is
-  only for the bulb's own effects, which still work normally when requested by name.
+  colours stay exactly as defined. The one exception is a deliberate overlay: `effect_overlay`
+  (or a palette's own default, as `hanukkah` does with `glisten`) keeps a single colour-modifiable
+  native effect running over those colours, and `effect_overlay: "none"` turns that off. On Philips
+  Hue this needs no `hue_native_control`; that option is only for the bulb's own effects, which
+  still work normally when requested by name.
 - Palette cycling and native control are separate. Enabling a device's `hue_native_control` lets a
   request such as `cosmos` arrive as one atomic native-effect command; the palette effects above
   never use that path.
@@ -162,7 +167,8 @@ the bulb as light command properties.
   extension stops. Restarting Zigbee2MQTT clears it, as with every other effect.
 - Adding another palette effect is one entry in `EFFECT_CATALOG` (`src/core/effects/catalog.ts`)
   carrying `paletteCycle: {trigger: "always"}`; the definitions, palettes and name lists are all
-  derived from that catalog.
+  derived from that catalog. Add `defaultOverlay` to that `paletteCycle` to give the new effect a
+  native overlay by default, the way `hanukkah` does with `glisten`.
 
 ### Optional Configuration
 

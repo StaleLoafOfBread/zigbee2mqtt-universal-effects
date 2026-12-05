@@ -33,9 +33,14 @@ packaging one.
   device, or one per group when `effect_group_mode` is `group_common`, `unref`'d, never throwing out
   of its callback, and cancelled on any new request, manual
   control, off/offline, removal, and `stop()`. Those effects always render as `basic_rgb` plain
-  colours: resolution skips the native and substitution tiers for them, so a native effect (which
-  brings its own colours and timing) never replaces the palette. The cycle payload starts from the
-  plan payload so brightness, passthrough properties and the effect stop survive every step. Every
+  colours: resolution skips the native and substitution tiers for the effect's own name, so a
+  native effect never replaces the palette. A colour-modifiable native effect can still be layered
+  on top: the request's `effect_overlay` (with `effect_overlay_speed`), or the catalog's
+  `defaultOverlay` when the request names none — `hanukkah` defaults to `glisten` — and
+  `effect_overlay: "none"` turns that default off and stops any running effect instead. The
+  overlay rides in the same plan payload, so it adds its motion but never its own colours or
+  schedule. The cycle payload starts from the plan payload so brightness, passthrough properties
+  and the effect stop survive every step. Every
   other effect is a single static command: no software animation (flicker, brightness oscillation)
   is added for them. Time windows elsewhere are
   evaluated by comparing timestamps, e.g. the echo-confirmation grace period in

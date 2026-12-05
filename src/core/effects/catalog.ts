@@ -269,18 +269,18 @@ export const EFFECT_CATALOG = {
         paletteCycle: {trigger: "always"},
     },
     hanukkah: {
-        description: "Each bulb cycles between deep blue, sky blue, and candle white",
-        // The Festival of Lights: a deep flag blue, a lighter sky blue, and the pale blue-white of
-        // a candle flame — near-white, yet still fully saturated in HSL like `patriotic`'s stripe.
+        description: "Each bulb cycles between deep blue and sky blue",
+        // The Festival of Lights: a deep flag blue and a lighter sky blue. The palette has no white
+        // step of its own; `defaultOverlay` layers the `glisten` native effect so the bulb's own
+        // shimmer supplies the candle-light motion over those colours.
         palette: [
             [0, 56, 184],
             [58, 160, 255],
-            [234, 243, 255],
         ],
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
         fallbackColorTempBrightnessPct: 65,
-        paletteCycle: {trigger: "always"},
+        paletteCycle: {trigger: "always", defaultOverlay: "glisten"},
     },
     halloween: {
         description: "Each bulb cycles between slime green, purple, and orange",
