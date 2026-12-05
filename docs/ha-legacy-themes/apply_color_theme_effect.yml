@@ -42,6 +42,7 @@ fields:
           - christmas
           - easter
           - halloween
+          - hanukkah
           - holiday
           - juneteenth
           - kate_birthday
@@ -73,6 +74,7 @@ sequence:
         christmas: christmas
         easter: easter
         halloween: halloween
+        hanukkah: hanukkah
         juneteenth: juneteenth
         marine_corps: marine_corps
         new_years: new_years
@@ -99,6 +101,7 @@ sequence:
         {% if base == 'holiday' %}
           {% set cel = (states('sensor.closest_celebration') or '') | lower %}
           {% if 'christmas' in cel or 'xmas' in cel %}{% set base = 'christmas' %}
+          {% elif 'hanukkah' in cel or 'chanukah' in cel %}{% set base = 'hanukkah' %}
           {% elif 'halloween' in cel %}{% set base = 'halloween' %}
           {% elif 'thanksgiving' in cel %}{% set base = 'thanksgiving' %}
           {% elif 'new year' in cel %}{% set base = 'new_years' %}
