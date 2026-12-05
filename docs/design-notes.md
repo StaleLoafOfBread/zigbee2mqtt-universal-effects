@@ -54,7 +54,7 @@ lives in `src/constants/index.ts`.
 
 ## Animated palettes
 
-- Only the holiday and spectrum palettes (`christmas`, `halloween`, `patriotic`, `easter`,
+- Only the holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`,
   `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, `prism` —
   `ANIMATED_EFFECT_NAMES`) change over time. Every other effect is exactly one command.
 - They are always `basic_rgb`: resolution never activates a native effect for them, because a native

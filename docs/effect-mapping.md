@@ -1,6 +1,6 @@
 # Universal effect mapping
 
-The 26 universal effects this extension accepts, the colours each one uses by default, and how a request maps onto bulbs whose capabilities differ.
+The 27 universal effects this extension accepts, the colours each one uses by default, and how a request maps onto bulbs whose capabilities differ.
 
 Every swatch is rendered from the palette the extension ships, and every tier description comes from the effect definitions and the resolver's tier order.
 
@@ -21,7 +21,7 @@ Every bulb is resolved on its own, so a mixed group can render one request diffe
 
 - **User parameters win.** A colour (`color`, `rgb_color`, `xy_color`, `hs_color` or a hex string), `color_temp`/`color_temp_kelvin`, `brightness`/`brightness_pct` and `transition` on the request override the effect defaults, and an explicit colour replaces the palette.
 - **Static colour selection.** Without a user colour the effect's palette supplies the colour: `palette_selection.strategy` picks `random` (the default) or `first`. The palette is a set of candidate colours, not a cycle; only the animated effects change colour over time.
-- **Animated palettes.** `christmas`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is the palette colour the fewest bulbs in the room are showing (ties broken at random), and it is never the one already showing. Every step re-sends the plan's full payload, so the brightness, passthrough properties and effect stop survive the cycle. None of them activates a native effect: they set plain colours and stop any effect already running.
+- **Animated palettes.** `christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, `prism` cycle instead of sending one command: each bulb starts on a palette colour, then fades to another palette colour after a random 1–30 minute dwell, over a 15–30 s transition. The next colour is the palette colour the fewest bulbs in the room are showing (ties broken at random), and it is never the one already showing. Every step re-sends the plan's full payload, so the brightness, passthrough properties and effect stop survive the cycle. None of them activates a native effect: they set plain colours and stop any effect already running.
 - **Palette overrides.** A request can replace an animated palette with 2–16 colours via `effect_color` (`[r, g, b]`, `{"r": 40, "g": 90, "b": 255}` or `#rrggbb`), scale the schedule with `effect_speed` (0–1, default 0.5; above 1 the value is the dwell in minutes, up to 60) and choose `random` or `sequence` order with `effect_mode`.
 - **Colour temperature is a white fallback.** The `tunable_white` tier renders the effect as the listed Kelvin value, clamped to the bulb's own range; the swatch shows that white point.
 
@@ -137,6 +137,7 @@ _Capability snapshots captured from the author's Zigbee2MQTT install (zigbee2mqt
 | `breathe` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 | `okay` | `native` | `native` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 | `christmas` | `basic_rgb` | `basic_rgb` | `tunable_white` | `basic_rgb` | `basic_rgb` |
+| `hanukkah` | `basic_rgb` | `basic_rgb` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 | `halloween` | `basic_rgb` | `basic_rgb` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 | `patriotic` | `basic_rgb` | `basic_rgb` | `tunable_white` | `basic_rgb` | `basic_rgb` |
 | `easter` | `basic_rgb` | `basic_rgb` | `tunable_white` | `basic_rgb` | `basic_rgb` |
@@ -170,6 +171,7 @@ A cell names the tier the bulb stops at. An effect in parentheses is the native 
 | `breathe` | static | <img src="effect-palettes/breathe.svg" alt="breathe default colours: #ffe6be" width="42"><br>#ffe6be | 70% |
 | `okay` | static | <img src="effect-palettes/okay.svg" alt="okay default colours: #2dff4b" width="42"><br>#2dff4b | 85% |
 | `christmas` | cycles | <img src="effect-palettes/christmas.svg" alt="christmas default colours: #ff0000, #00ff00" width="86"><br>#ff0000 #00ff00 | 100% |
+| `hanukkah` | cycles | <img src="effect-palettes/hanukkah.svg" alt="hanukkah default colours: #0038b8, #3aa0ff, #eaf3ff" width="130"><br>#0038b8 #3aa0ff #eaf3ff | 100% |
 | `halloween` | cycles | <img src="effect-palettes/halloween.svg" alt="halloween default colours: #ffa500, #39ff14, #8700ff" width="130"><br>#ffa500 #39ff14 #8700ff | 100% |
 | `patriotic` | cycles | <img src="effect-palettes/patriotic.svg" alt="patriotic default colours: #ff0a0a, #ebf0ff, #0a2dff" width="130"><br>#ff0a0a #ebf0ff #0a2dff | 100% |
 | `easter` | cycles | <img src="effect-palettes/easter.svg" alt="easter default colours: #b978ff, #ff8cc8, #ffe664, #64ffb4" width="174"><br>#b978ff #ff8cc8 #ffe664 #64ffb4 | 100% |
@@ -406,6 +408,21 @@ Each bulb alternates between red and green on its own random schedule
 | Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
 | Substitutes | none built in |
 | White fallback | <img src="effect-palettes/christmas-white.svg" alt="christmas white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 60% (152 of 254) |
+| Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–60), `effect_mode` (`random` or `sequence`) |
+
+### `hanukkah`
+
+Each bulb cycles between deep blue, sky blue, and candle white
+
+| Property | Value |
+| --- | --- |
+| Motion | Animated palette cycle |
+| Palette | <img src="effect-palettes/hanukkah.svg" alt="hanukkah default colours: #0038b8, #3aa0ff, #eaf3ff" width="130"> `#0038b8` `#3aa0ff` `#eaf3ff` |
+| Default brightness | 100% (254 of 254) |
+| Resolution order | `basic_rgb` → `tunable_white` → `brightness_only` → `on_off` |
+| Native tint | Not used: this effect is always a plain colour cycle, so a native effect is never activated and a running one is stopped first. |
+| Substitutes | none built in |
+| White fallback | <img src="effect-palettes/hanukkah-white.svg" alt="hanukkah white fallback: 2700 K" width="42"> 2700 K (370 mireds) at 65% (165 of 254) |
 | Palette settings | `effect_color` (2–16 colours), `effect_speed` (0–60), `effect_mode` (`random` or `sequence`) |
 
 ### `halloween`

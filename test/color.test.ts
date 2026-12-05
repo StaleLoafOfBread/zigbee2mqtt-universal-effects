@@ -106,6 +106,7 @@ describe("Effect palettes", () => {
 describe("Holiday palette effects", () => {
     const HOLIDAY_EFFECTS = [
         "christmas",
+        "hanukkah",
         "halloween",
         "patriotic",
         "easter",
