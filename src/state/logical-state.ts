@@ -206,6 +206,25 @@ export class LogicalStateStore {
         return next;
     }
 
+    /** Updates tracked brightness when a brightness-only manual command adjusts an active effect. */
+    public updateSelectedBrightness(
+        deviceId: string,
+        brightness: number,
+        now: number = Date.now(),
+    ): LogicalEffectState | undefined {
+        const existing = this.deviceStates.get(deviceId);
+        if (!existing) {
+            return undefined;
+        }
+        const next: LogicalEffectState = {
+            ...existing,
+            selected_brightness: brightness,
+            updated_at: now,
+        };
+        this.deviceStates.set(deviceId, next);
+        return next;
+    }
+
     /** Queues the brightness a Hue effect request asked for until the bulb reports the effect. */
     public setDeferredBrightnessRestore(record: DeferredBrightnessRestore): void {
         this.deferredBrightnessRestores.set(record.deviceId, record);

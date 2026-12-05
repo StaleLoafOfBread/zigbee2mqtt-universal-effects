@@ -375,7 +375,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         expect(outgoing.effect).toBe("cosmos");
         expect(runtime.physicalStates.get(legacyHue.ID)?.effect).toBe("candle");
 
-        // 3. Normal non-effect command (brightness change) forwards cleanly to /set and clears logical effect.
+        // 3. Brightness-only command forwards cleanly to /set while keeping the logical effect alive.
         runtime.eventBus.emitMQTTMessage({
             topic: "zigbee2mqtt/living_room/lamp/universal_effect",
             message: JSON.stringify({state: "ON", brightness: 120}),
@@ -387,9 +387,19 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         );
         expect(forwardedNormal).toHaveLength(2);
         expect(JSON.parse(forwardedNormal[1]!.message)).toEqual({state: "ON", brightness: 120});
+        expect(ext.getLogicalStateStore().getDeviceState("0x01")?.requested_effect).toBe("cosmos");
+        expect(ext.getLogicalStateStore().getDeviceState("0x01")?.selected_brightness).toBe(120);
+
+        // 4. Manual colour command forwards cleanly to /set and clears the logical effect.
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/living_room/lamp/universal_effect",
+            message: JSON.stringify({state: "ON", color: {r: 255, g: 0, b: 0}}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
         expect(ext.getLogicalStateStore().getDeviceState("0x01")?.requested_effect).toBeNull();
 
-        // 4. Restarting the extension resets unconfirmed logical state cleanly.
+        // 5. Restarting the extension resets unconfirmed logical state cleanly.
         await ext.stop();
         await ext.start();
         expect(ext.getLogicalStateStore().getDeviceState("0x01")).toBeUndefined();
@@ -505,7 +515,7 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         }
     });
 
-    it("stops every member's palette cycle when a plain command arrives on the group's universal_effect topic", async () => {
+    it("keeps palette cycles running on brightness commands with updated brightness and stops them on colour commands", async () => {
         vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
         try {
             const hueA = createNewHueBulb("0x01", "Hue A");
@@ -523,11 +533,12 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
             });
             await new Promise((resolve) => setImmediate(resolve));
 
-            const paletteSteps = (): number =>
+            const paletteSteps = (): Array<Record<string, unknown>> =>
                 runtime.emittedMqttMessages
                     .filter((message) => message.topic.endsWith("/set"))
-                    .filter((message) => JSON.parse(message.message).color !== undefined).length;
-            const afterRequest = paletteSteps();
+                    .map((message) => JSON.parse(message.message) as Record<string, unknown>)
+                    .filter((payload) => payload.color !== undefined);
+            const afterRequest = paletteSteps().length;
             expect(afterRequest).toBeGreaterThan(0);
 
             // Home Assistant sends a plain brightness command to the patched command topic.
@@ -542,8 +553,22 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
             );
             expect(JSON.parse(forwarded.at(-1)!.message)).toEqual({state: "ON", brightness: 120});
 
+            // Cycle continues and subsequent ticks carry the updated brightness.
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS + 100);
+            const afterBrightnessSteps = paletteSteps();
+            expect(afterBrightnessSteps.length).toBeGreaterThan(afterRequest);
+            expect(afterBrightnessSteps.at(-1)?.brightness).toBe(120);
+
+            // A manual colour command stops every member's palette cycle.
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Living Room/universal_effect",
+                message: JSON.stringify({state: "ON", color: {r: 255, g: 255, b: 255}}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+            const countBeforeAdvance = paletteSteps().length;
+
             await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS * 2);
-            expect(paletteSteps()).toBe(afterRequest);
+            expect(paletteSteps()).toHaveLength(countBeforeAdvance);
 
             await ext.stop();
         } finally {
@@ -926,5 +951,54 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         expect(Number.isNaN(Date.parse(String(activeOutgoing.effect_next_change)))).toBe(false);
 
         await ext.stop();
+    });
+
+    it("preserves hanukkah glisten overlay and cycle timing after a follow-up brightness-only command", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
+        try {
+            const hue = createNewHueBulb("0x01", "Kitchen Table 01");
+            const runtime = createMockRuntime([hue]);
+            const ext = createExtension(runtime);
+            await ext.start();
+
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Kitchen Table 01/universal_effect",
+                message: JSON.stringify({effect: "hanukkah"}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            // Bulb confirms the glisten overlay.
+            await runtime.simulateEntityStatePublish(hue, {state: "ON", effect: "glisten"});
+
+            // Brightness-only verification command arrives ~4 seconds later (as from verify_effect_brightness_100).
+            runtime.eventBus.emitMQTTMessage({
+                topic: "zigbee2mqtt/Kitchen Table 01/set",
+                message: JSON.stringify({state: "ON", brightness: 255, transition: 0.5}),
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            expect(ext.getLogicalStateStore().getDeviceState("0x01")?.requested_effect).toBe("hanukkah");
+            const outgoing: Record<string, unknown> = {state: "ON", effect: "glisten", brightness: 255};
+            ext.adjustMessageBeforePublish(hue, outgoing);
+            expect(outgoing.effect).toBe("hanukkah");
+            expect(typeof outgoing.effect_dwell_seconds).toBe("number");
+            expect(typeof outgoing.effect_transition_seconds).toBe("number");
+            expect(typeof outgoing.effect_next_change).toBe("string");
+
+            const initialSteps = runtime.emittedMqttMessages.filter(
+                (m) => m.topic === "zigbee2mqtt/Kitchen Table 01/set" && JSON.parse(m.message).color !== undefined,
+            ).length;
+            await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS + 100);
+            const afterSteps = runtime.emittedMqttMessages.filter(
+                (m) => m.topic === "zigbee2mqtt/Kitchen Table 01/set" && JSON.parse(m.message).color !== undefined,
+            );
+            expect(afterSteps.length).toBeGreaterThan(initialSteps);
+            expect(JSON.parse(afterSteps.at(-1)!.message).brightness).toBe(254);
+
+            await ext.stop();
+        } finally {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+        }
     });
 });

@@ -358,4 +358,42 @@ describe("Logical Effect State Normalization", () => {
         const stopped = reconcileStateReport("0x01", {state: "ON", effect: "none"}, store, 20_000);
         expect(stopped.action).toBe("cleared");
     });
+
+    it("keeps active logical effect on brightness-only manual commands while clearing on color, color_temp, off, or stop", () => {
+        const store = new LogicalStateStore();
+        const hue = createNewHueBulb("0x01", "Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "hanukkah"})!,
+            discoverDeviceCapabilities(hue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+        reconcileStateReport("0x01", {state: "ON", effect: "glisten"}, store, 1500);
+
+        // Brightness-only manual command keeps requested_effect and updates selected_brightness.
+        const dimmed = reconcileManualCommand("0x01", {state: "ON", brightness: 120, transition: 0.5}, store, 2000);
+        expect(dimmed.action).toBe("kept");
+        expect(dimmed.state.requested_effect).toBe("hanukkah");
+        expect(dimmed.state.selected_brightness).toBe(120);
+
+        // Manual color_temp clears it.
+        const ct = reconcileManualCommand("0x01", {state: "ON", color_temp: 300}, store, 3000);
+        expect(ct.action).toBe("cleared");
+        expect(ct.state.requested_effect).toBeNull();
+
+        // Re-arm and check color, OFF, and stop effect.
+        store.recordCommandPending(plan.plan, "c2", plan.plan.payload, 4000);
+        const col = reconcileManualCommand("0x01", {state: "ON", color: {r: 255, g: 0, b: 0}}, store, 4500);
+        expect(col.action).toBe("cleared");
+
+        store.recordCommandPending(plan.plan, "c3", plan.plan.payload, 5000);
+        const off = reconcileManualCommand("0x01", {state: "OFF"}, store, 5500);
+        expect(off.action).toBe("cleared");
+
+        store.recordCommandPending(plan.plan, "c4", plan.plan.payload, 6000);
+        const stop = reconcileManualCommand("0x01", {effect: "none"}, store, 6500);
+        expect(stop.action).toBe("cleared");
+    });
 });

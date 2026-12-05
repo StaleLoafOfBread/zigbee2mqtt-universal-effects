@@ -168,6 +168,8 @@ export class EffectExecutor {
     private readonly paletteCycles: PaletteCycleScheduler;
     /** What each device, group-wide schedule, and sync schedule is currently showing. */
     private readonly cycleColors = new Map<string, NormalizedColor>();
+    /** Manual brightness overrides applied while a palette cycle keeps running. */
+    private readonly cycleBrightnessOverrides = new Map<string, number>();
     private readonly syncCycles = new Map<string, SyncCycleState>();
     /** Sync colours chosen before the first member's initial command has finished dispatching. */
     private readonly pendingSyncColors = new Map<string, PendingSyncColor>();
@@ -579,8 +581,10 @@ export class EffectExecutor {
             ) {
                 const cycleKey = `${GROUP_CYCLE_KEY_PREFIX}${options.targetGroup.ID}`;
                 const members = [...plans];
+                this.cycleBrightnessOverrides.delete(cycleKey);
                 this.rememberCycleColor(cycleKey, first.selectedColor);
                 for (const member of members) {
+                    this.cycleBrightnessOverrides.delete(member.deviceId);
                     this.rememberCycleColor(member.deviceId, first.selectedColor);
                 }
                 this.paletteCycles.start({
@@ -653,6 +657,7 @@ export class EffectExecutor {
                 continue;
             }
 
+            this.cycleBrightnessOverrides.delete(plan.deviceId);
             this.rememberCycleColor(plan.deviceId, plan.selectedColor);
             this.paletteCycles.start({
                 deviceId: plan.deviceId,
@@ -715,17 +720,33 @@ export class EffectExecutor {
         this.cycleColors.set(key, color);
     }
 
+    private applyBrightnessOverride(plan: ResolvedEffectPlan, overrideKey: string): ResolvedEffectPlan {
+        const overrideBrightness = this.cycleBrightnessOverrides.get(overrideKey);
+        if (overrideBrightness === undefined || !plan.capabilities.supportsBrightness) {
+            return plan;
+        }
+        return {
+            ...plan,
+            selectedBrightness: overrideBrightness,
+            payload: {
+                ...plan.payload,
+                brightness: overrideBrightness,
+            },
+        };
+    }
+
     /** Sends one palette-cycle colour step for a single bulb and reports a failed step. */
     private async applyCycleColor(
         plan: ResolvedEffectPlan,
         color: NormalizedColor,
         transitionSeconds: number,
     ): Promise<void> {
-        const payload = buildCycleTickPayload(plan, color, transitionSeconds);
+        const effectivePlan = this.applyBrightnessOverride(plan, plan.deviceId);
+        const payload = buildCycleTickPayload(effectivePlan, color, transitionSeconds);
         // The step replaces the colour model, so a colour temperature from the original request
         // must not stay behind as an expectation the bulb can now contradict.
         const tickPlan: ResolvedEffectPlan = {
-            ...plan,
+            ...effectivePlan,
             payload,
             selectedColor: color,
             selectedColorTemperatureMireds: undefined,
@@ -777,17 +798,21 @@ export class EffectExecutor {
             return;
         }
 
-        const payload = buildCycleTickPayload(first, color, transitionSeconds);
-        const tickPlans: ResolvedEffectPlan[] = members.map((member) => ({
-            ...member,
-            payload,
-            selectedColor: color,
-            selectedColorTemperatureMireds: undefined,
-        }));
+        const cycleKey = `${GROUP_CYCLE_KEY_PREFIX}${group.ID}`;
+        const effectiveFirst = this.applyBrightnessOverride(first, cycleKey);
+        const payload = buildCycleTickPayload(effectiveFirst, color, transitionSeconds);
+        const tickPlans: ResolvedEffectPlan[] = members.map((member) => {
+            const effectiveMember = this.applyBrightnessOverride(member, cycleKey);
+            return {
+                ...effectiveMember,
+                payload,
+                selectedColor: color,
+                selectedColorTemperatureMireds: undefined,
+            };
+        });
 
         // Record every member optimistically so a sibling cycle starting in the same tick sees the
         // room as it will be, then put the old colours back if the group command fails.
-        const cycleKey = `${GROUP_CYCLE_KEY_PREFIX}${group.ID}`;
         const previousColors = new Map<string, NormalizedColor | undefined>();
         const remember = (key: string): void => {
             previousColors.set(key, this.cycleColors.get(key));
@@ -866,6 +891,7 @@ export class EffectExecutor {
             this.paletteCycles.isActive(cycleKey)
         ) {
             for (const plan of syncPlans) {
+                this.cycleBrightnessOverrides.delete(plan.deviceId);
                 existingSync.members.set(plan.deviceId, plan);
                 this.rememberCycleColor(plan.deviceId, existingSync.color);
             }
@@ -881,8 +907,10 @@ export class EffectExecutor {
             color: first.selectedColor!,
         };
         this.syncCycles.set(syncId, syncState);
+        this.cycleBrightnessOverrides.delete(cycleKey);
         this.rememberCycleColor(cycleKey, syncState.color);
         for (const plan of syncPlans) {
+            this.cycleBrightnessOverrides.delete(plan.deviceId);
             this.rememberCycleColor(plan.deviceId, syncState.color);
         }
 
@@ -983,6 +1011,27 @@ export class EffectExecutor {
     }
 
     /**
+     * Records a manual brightness change for any active palette cycle covering the device so
+     * subsequent colour steps preserve that brightness instead of snapping back.
+     */
+    public updateEffectCycleBrightness(deviceId: string, brightness: number): void {
+        const inSyncCycle = [...this.syncCycles.values()].some((syncState) => syncState.members.has(deviceId));
+        if (this.paletteCycles.isActive(deviceId) || inSyncCycle) {
+            this.cycleBrightnessOverrides.set(deviceId, brightness);
+        }
+
+        for (const group of this.deps.zigbee.groupsIterator()) {
+            if (![...group.membersDevices()].some((device) => device.ieeeAddr === deviceId)) {
+                continue;
+            }
+            const cycleKey = `${GROUP_CYCLE_KEY_PREFIX}${group.ID}`;
+            if (this.paletteCycles.isActive(cycleKey)) {
+                this.cycleBrightnessOverrides.set(cycleKey, brightness);
+            }
+        }
+    }
+
+    /**
      * Stops the palette cycle for one device, or for every device when no id is given. Called when
      * the owning entity gets another request, is manually controlled, turns off, is reported
      * offline, is removed, or when the extension stops.
@@ -991,6 +1040,7 @@ export class EffectExecutor {
         if (deviceId === undefined) {
             this.paletteCycles.cancelAll();
             this.cycleColors.clear();
+            this.cycleBrightnessOverrides.clear();
             this.syncCycles.clear();
             this.pendingSyncColors.clear();
             return;
@@ -998,6 +1048,7 @@ export class EffectExecutor {
 
         this.paletteCycles.cancel(deviceId);
         this.cycleColors.delete(deviceId);
+        this.cycleBrightnessOverrides.delete(deviceId);
 
         for (const [syncId, syncState] of [...this.syncCycles.entries()]) {
             if (syncState.members.delete(deviceId) && syncState.members.size === 0) {
@@ -1016,6 +1067,7 @@ export class EffectExecutor {
             const cycleKey = `${GROUP_CYCLE_KEY_PREFIX}${group.ID}`;
             this.paletteCycles.cancel(cycleKey);
             this.cycleColors.delete(cycleKey);
+            this.cycleBrightnessOverrides.delete(cycleKey);
         }
     }
 

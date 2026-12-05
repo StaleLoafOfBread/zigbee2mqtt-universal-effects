@@ -282,11 +282,19 @@ export function reconcileManualCommand(
 
     const hasColorChange = extractUserColor(payload) !== undefined;
     const hasColorTempChange = extractUserColorTempMireds(payload) !== undefined;
-    const hasBrightnessChange = extractUserBrightness(payload) !== undefined;
 
-    if (hasColorChange || hasColorTempChange || hasBrightnessChange) {
+    if (hasColorChange || hasColorTempChange) {
         const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
         return {action: "cleared", reason: "manual_property_override", state: cleared};
+    }
+
+    // Brightness adjustments are orthogonal to active effects (consistent with
+    // compareReportToExpectedPhysicalState), so dimming or restoring 100% keeps the effect alive.
+    const manualBrightness = extractUserBrightness(payload);
+    if (manualBrightness !== undefined) {
+        const updated = stateStore.updateSelectedBrightness(deviceId, manualBrightness, now);
+        const current = updated ?? stateStore.clearLogicalEffect(deviceId, null, now);
+        return {action: "kept", reason: "non_invalidating_manual_command", state: current};
     }
 
     const current = stateStore.getDeviceState(deviceId) ?? stateStore.clearLogicalEffect(deviceId, null, now);

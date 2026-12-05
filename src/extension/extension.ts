@@ -10,7 +10,7 @@ import {
     TOPIC_CONSTANTS,
 } from "../constants/index.js";
 import {DiagnosticLogger} from "../diagnostics/logger.js";
-import {resolveStopEffectCommand} from "../core/index.js";
+import {extractUserBrightness, resolveStopEffectCommand} from "../core/index.js";
 import {isUniversalEffect} from "../core/effects/definitions.js";
 import {EffectExecutor, Z2MCommandTransport} from "../execution/executor.js";
 import {parseEffectRequest} from "../core/resolution/color.js";
@@ -402,9 +402,7 @@ export class UniversalLightEffectsExtension {
                 return;
             }
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
-                this.executor.cancelEffectCycle(device.ieeeAddr);
-                this.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
-                reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
+                this.reconcileManualDeviceCommand(device.ieeeAddr, payload);
             }
             return;
         }
@@ -426,9 +424,7 @@ export class UniversalLightEffectsExtension {
         if (!this.isUniversalEffectCommand(payload)) {
             // Preserve all normal Zigbee2MQTT light commands (on/off, brightness, RGB/XY/HS, CT, transition, etc.).
             for (const device of this.getTargetDevices(parsedTopic.entity)) {
-                this.executor.cancelEffectCycle(device.ieeeAddr);
-                this.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
-                reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
+                this.reconcileManualDeviceCommand(device.ieeeAddr, payload);
             }
             if (this.isStopEffectCommand(payload)) {
                 await this.forwardStopEffectCommand(parsedTopic.entity, payload, parsedTopic.endpointName);
@@ -439,6 +435,21 @@ export class UniversalLightEffectsExtension {
         }
 
         await this.dispatchUniversalEffect(parsedTopic.entity, payload, parsedTopic.endpointName);
+    }
+
+    private reconcileManualDeviceCommand(deviceId: string, payload: KeyValue): void {
+        const result = reconcileManualCommand(deviceId, payload, this.stateStore);
+        if (result.action === "cleared" || result.action === "updated") {
+            this.executor.cancelEffectCycle(deviceId);
+            this.stateStore.clearDeferredBrightnessRestore(deviceId);
+            return;
+        }
+
+        const manualBrightness = extractUserBrightness(payload);
+        if (manualBrightness !== undefined) {
+            this.stateStore.clearDeferredBrightnessRestore(deviceId);
+            this.executor.updateEffectCycleBrightness(deviceId, manualBrightness);
+        }
     }
 
     private isUniversalEffectCommand(payload: KeyValue): boolean {
