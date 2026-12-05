@@ -1,17 +1,23 @@
 import type {
-    ANIMATED_EFFECT_NAMES,
     COMMAND_STATUSES,
     EFFECT_MODES,
     GROUP_EFFECT_MODES,
     LOG_LEVELS,
+    PALETTE_CYCLE_TRIGGERS,
     PALETTE_SELECTION_STRATEGIES,
     RENDERING_STRATEGIES,
-    UNIVERSAL_EFFECTS,
 } from "../constants/index.js";
+import type {EFFECT_CATALOG} from "../core/effects/catalog.js";
 
-export type UniversalEffectName = (typeof UNIVERSAL_EFFECTS)[number];
+export type UniversalEffectName = keyof typeof EFFECT_CATALOG;
 
-export type AnimatedEffectName = (typeof ANIMATED_EFFECT_NAMES)[number];
+export type AnimatedEffectName = {
+    [K in UniversalEffectName]: (typeof EFFECT_CATALOG)[K] extends {readonly paletteCycle: {readonly trigger: "always"}}
+        ? K
+        : never;
+}[UniversalEffectName];
+
+export type PaletteCycleTrigger = (typeof PALETTE_CYCLE_TRIGGERS)[number];
 
 export type EffectMode = (typeof EFFECT_MODES)[number];
 
@@ -53,6 +59,30 @@ export type NormalizedColor =
     | {readonly format: "hs"; readonly value: HsColor}
     | {readonly format: "hex"; readonly value: HexColor};
 
+export interface PaletteCycleConfig {
+    readonly trigger: PaletteCycleTrigger;
+    readonly palette?: readonly RgbTuple[];
+    readonly defaultSpeed?: number;
+    readonly defaultMode?: EffectMode;
+}
+
+export interface EffectCatalogSubstitution {
+    readonly substitute: string;
+    readonly description: string;
+    readonly requiresColorModification: boolean;
+}
+
+export interface EffectCatalogEntry {
+    readonly description: string;
+    readonly palette: readonly RgbTuple[];
+    readonly defaultBrightnessPct: number;
+    readonly fallbackColorTempKelvin: number;
+    readonly fallbackColorTempBrightnessPct: number;
+    readonly preferredSubstitutions?: readonly EffectCatalogSubstitution[];
+    readonly supportsColorOverrideWithNative?: boolean;
+    readonly paletteCycle?: PaletteCycleConfig;
+}
+
 export interface NativeSubstitutionPreference {
     readonly substitute: UniversalEffectName;
     readonly description: string;
@@ -68,6 +98,7 @@ export interface EffectDefinition {
     readonly fallbackColorTempBrightnessPct: number;
     readonly preferredSubstitutions: readonly NativeSubstitutionPreference[];
     readonly supportsColorOverrideWithNative: boolean;
+    readonly paletteCycle?: PaletteCycleConfig;
 }
 
 export interface EffectRequestParameters {
@@ -85,6 +116,12 @@ export interface EffectRequestParameters {
     readonly effectSpeed?: number;
     /** How the animated palette picks its next colour. */
     readonly effectMode?: EffectMode;
+    /** Shared schedule identifier so ungrouped bulbs sync their palette colour and timing. */
+    readonly effectSyncId?: string;
+    /** Optional color-modifiable native effect (e.g. "sunbeam") layered onto animated palettes. */
+    readonly effectOverlay?: string;
+    /** Speed (`0`-`1`) forwarded to `effect_overlay` on bulbs that support it. */
+    readonly effectOverlaySpeed?: number;
     /**
      * Group mode for this request alone, overriding `effect_group_mode` from the configuration, so
      * one automation can send a group to `group_common` and then address the rest of the bulbs

@@ -23,6 +23,7 @@ export interface ResolvedEffectPlan {
     readonly requestedEffect: UniversalEffectName;
     readonly renderingStrategy: RenderingStrategy;
     readonly physicalEffect: string | null;
+    readonly usesPaletteCycle: boolean;
     readonly payload: PhysicalCommandPayload;
     readonly selectedColor?: NormalizedColor;
     readonly selectedBrightness?: number;

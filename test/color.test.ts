@@ -1,11 +1,26 @@
 import {describe, expect, it} from "vitest";
 import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
-import {isAnimatedEffect, getEffectDefinition} from "../src/core/effects/definitions.js";
+import {EFFECT_CATALOG} from "../src/core/effects/catalog.js";
+import {
+    EFFECT_DEFINITIONS,
+    getEffectDefinition,
+    isAnimatedEffect,
+} from "../src/core/effects/definitions.js";
 import {EFFECT_PALETTES} from "../src/core/effects/palettes.js";
-import {GROUP_EFFECT_MODES} from "../src/constants/index.js";
+import {PREFERRED_SUBSTITUTIONS} from "../src/core/effects/substitutions.js";
+import {
+    ANIMATED_EFFECT_NAMES,
+    GROUP_EFFECT_MODES,
+    NON_COLOR_MODIFIABLE_NATIVE_EFFECTS,
+    UNIVERSAL_EFFECTS,
+} from "../src/constants/index.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
-import {parseEffectRequest} from "../src/core/resolution/color.js";
+import {
+    findMatchingPaletteColor,
+    parseEffectRequest,
+    rgbTupleToNormalizedColor,
+} from "../src/core/resolution/color.js";
 import {resolveEffectForDevice} from "../src/core/resolution/resolver.js";
 import {
     createIkeaRgbBulb,
@@ -48,6 +63,42 @@ describe("Effect palettes", () => {
 
             const distinct = new Set(entry.colors.map((color) => color.join(",")));
             expect(distinct.size).toBe(entry.colors.length);
+        }
+    });
+
+    it("derives universal effects, animated effects, palettes, and substitutions consistently from EFFECT_CATALOG", () => {
+        const catalogKeys = Object.keys(EFFECT_CATALOG);
+        expect(UNIVERSAL_EFFECTS).toEqual(catalogKeys);
+        expect(Object.keys(EFFECT_DEFINITIONS)).toEqual(catalogKeys);
+        expect(Object.keys(EFFECT_PALETTES)).toEqual(catalogKeys);
+
+        for (const [name, entry] of Object.entries(EFFECT_CATALOG)) {
+            const def = getEffectDefinition(name);
+            expect(def).toBeDefined();
+            expect(def?.palette).toEqual(entry.palette);
+            expect(def?.description).toBe(entry.description);
+            expect(def?.defaultBrightnessPct).toBe(entry.defaultBrightnessPct);
+
+            if ("preferredSubstitutions" in entry) {
+                for (const sub of entry.preferredSubstitutions) {
+                    expect(Object.prototype.hasOwnProperty.call(EFFECT_CATALOG, sub.substitute)).toBe(true);
+                }
+                expect(PREFERRED_SUBSTITUTIONS[name as keyof typeof PREFERRED_SUBSTITUTIONS]).toEqual(
+                    entry.preferredSubstitutions,
+                );
+            }
+
+            if ("paletteCycle" in entry && entry.paletteCycle.trigger === "always") {
+                expect(ANIMATED_EFFECT_NAMES).toContain(name);
+            } else {
+                expect(ANIMATED_EFFECT_NAMES).not.toContain(name);
+            }
+
+            if ("supportsColorOverrideWithNative" in entry && entry.supportsColorOverrideWithNative === false) {
+                expect(NON_COLOR_MODIFIABLE_NATIVE_EFFECTS).toContain(name);
+            } else {
+                expect(NON_COLOR_MODIFIABLE_NATIVE_EFFECTS).not.toContain(name);
+            }
         }
     });
 });
@@ -252,5 +303,94 @@ describe("User-Supplied Parameter Precedence & Color Handling", () => {
             color: {r: 255, g: 0, b: 0},
             transition: 1.5,
         });
+    });
+
+    it("parses valid effect_sync_id, rejects empty/non-string values, and strips it from passthrough", () => {
+        const valid = parseEffectRequest({effect: "christmas", effect_sync_id: "  tall_lamp  ", flash: "short"})!;
+        expect(valid.effectSyncId).toBe("tall_lamp");
+        expect(valid.effectSettingsError).toBeUndefined();
+        expect(valid.passthroughProperties).toEqual({flash: "short"});
+
+        const empty = parseEffectRequest({effect: "christmas", effect_sync_id: "   "})!;
+        expect(empty.effectSettingsError).toBe("'effect_sync_id' must be a non-empty string.");
+
+        const nonString = parseEffectRequest({effect: "christmas", effect_sync_id: 123})!;
+        expect(nonString.effectSettingsError).toBe("'effect_sync_id' must be a non-empty string.");
+    });
+
+    it("parses valid effect_overlay, rejects empty/non-string values, and strips it from passthrough", () => {
+        const valid = parseEffectRequest({effect: "prism", effect_overlay: "  sunbeam  ", flash: "short"})!;
+        expect(valid.effectOverlay).toBe("sunbeam");
+        expect(valid.effectSettingsError).toBeUndefined();
+        expect(valid.passthroughProperties).toEqual({flash: "short"});
+
+        const empty = parseEffectRequest({effect: "prism", effect_overlay: "   "})!;
+        expect(empty.effectSettingsError).toBe("'effect_overlay' must be a non-empty string.");
+
+        const nonString = parseEffectRequest({effect: "prism", effect_overlay: 42})!;
+        expect(nonString.effectSettingsError).toBe("'effect_overlay' must be a non-empty string.");
+    });
+
+    it("parses and clamps effect_overlay_speed, rejects non-numbers, and strips it from passthrough", () => {
+        const valid = parseEffectRequest({effect: "prism", effect_overlay_speed: 0.2, flash: "short"})!;
+        expect(valid.effectOverlaySpeed).toBe(0.2);
+        expect(valid.effectSettingsError).toBeUndefined();
+        expect(valid.passthroughProperties).toEqual({flash: "short"});
+
+        expect(parseEffectRequest({effect: "prism", effect_overlay_speed: -0.5})!.effectOverlaySpeed).toBe(0);
+        expect(parseEffectRequest({effect: "prism", effect_overlay_speed: 2.5})!.effectOverlaySpeed).toBe(1);
+
+        const nonNumber = parseEffectRequest({effect: "prism", effect_overlay_speed: "slow"})!;
+        expect(nonNumber.effectSettingsError).toBe("'effect_overlay_speed' must be a number between 0 and 1.");
+    });
+
+    it("matches a bulb's current colour against an animated palette across RGB, HS, XY, and prior cycle", () => {
+        const red = rgbTupleToNormalizedColor([255, 0, 0]);
+        const green = rgbTupleToNormalizedColor([0, 255, 0]);
+        const blue = rgbTupleToNormalizedColor([0, 0, 255]);
+        const palette = [red, green, blue];
+
+        // Exact RGB match.
+        expect(findMatchingPaletteColor(palette, {state: "ON", color: {r: 0, g: 254, b: 2}})).toEqual(green);
+
+        // Hue-style {x, y, hue, saturation} match.
+        expect(
+            findMatchingPaletteColor(palette, {
+                state: "ON",
+                color_mode: "xy",
+                color: {x: 0.7006, y: 0.2993, hue: 0, saturation: 100},
+            }),
+        ).toEqual(red);
+
+        // XY-only match (gamut-converted red).
+        expect(
+            findMatchingPaletteColor(palette, {
+                state: "ON",
+                color_mode: "xy",
+                color: {x: 0.7006, y: 0.2993},
+            }),
+        ).toEqual(red);
+
+        // Prior active cycle colour takes precedence when still in the palette.
+        expect(
+            findMatchingPaletteColor(
+                palette,
+                {state: "ON", color_mode: "xy", color: {x: 0.5, y: 0.5}},
+                blue,
+            ),
+        ).toEqual(blue);
+
+        // Off, color_temp mode, or off-palette color returns undefined.
+        expect(findMatchingPaletteColor(palette, {state: "OFF", color: {r: 255, g: 0, b: 0}})).toBeUndefined();
+        expect(
+            findMatchingPaletteColor(palette, {state: "ON", color_mode: "color_temp", color: {r: 255, g: 0, b: 0}}),
+        ).toBeUndefined();
+        expect(
+            findMatchingPaletteColor(palette, {
+                state: "ON",
+                color_mode: "xy",
+                color: {x: 0.3127, y: 0.329, hue: 35, saturation: 10},
+            }),
+        ).toBeUndefined();
     });
 });

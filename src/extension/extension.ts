@@ -2,12 +2,15 @@ import {loadConfig} from "../config/validation.js";
 import {
     AVAILABILITY_STATES,
     DIAGNOSTICS_REQUEST_KEY,
+    EFFECT_CYCLE_ATTRIBUTES,
     HA_DISCOVERY_QOS,
     LIGHT_PROPERTY,
     STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
+    STOP_EFFECT_VALUE_SET,
     TOPIC_CONSTANTS,
 } from "../constants/index.js";
 import {DiagnosticLogger} from "../diagnostics/logger.js";
+import {resolveStopEffectCommand} from "../core/index.js";
 import {isUniversalEffect} from "../core/effects/definitions.js";
 import {EffectExecutor, Z2MCommandTransport} from "../execution/executor.js";
 import {parseEffectRequest} from "../core/resolution/color.js";
@@ -69,6 +72,16 @@ function parseAvailabilityPayload(raw: string): boolean | undefined {
     }
 
     return undefined;
+}
+
+function buildStopEffectPayload(payload: KeyValue, stopEffect: string | undefined): KeyValue {
+    const nextPayload: KeyValue = {...payload};
+    if (stopEffect !== undefined) {
+        nextPayload[LIGHT_PROPERTY.EFFECT] = stopEffect;
+    } else {
+        delete nextPayload[LIGHT_PROPERTY.EFFECT];
+    }
+    return nextPayload;
 }
 
 /**
@@ -223,6 +236,10 @@ export class UniversalLightEffectsExtension {
         }
         try {
             normalizeMessageBeforePublish(entity, message, this.stateStore, this.config);
+            const timing = this.executor.getCycleTiming(entity);
+            message[EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS] = timing?.dwellSeconds ?? null;
+            message[EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS] = timing?.transitionSeconds ?? null;
+            message[EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE] = timing?.nextChangeAt ?? null;
         } catch (error) {
             // Zigbee2MQTT calls this inside its own publish path, so letting a throw escape would
             // abort the state publication; report it and let the unnormalized payload through.
@@ -413,6 +430,10 @@ export class UniversalLightEffectsExtension {
                 this.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
                 reconcileManualCommand(device.ieeeAddr, payload, this.stateStore);
             }
+            if (this.isStopEffectCommand(payload)) {
+                await this.forwardStopEffectCommand(parsedTopic.entity, payload, parsedTopic.endpointName);
+                return;
+            }
             this.forwardToStandardSet(parsedTopic.entity, data.message, parsedTopic.endpointName);
             return;
         }
@@ -423,6 +444,65 @@ export class UniversalLightEffectsExtension {
     private isUniversalEffectCommand(payload: KeyValue): boolean {
         const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
         return typeof rawEffect === "string" && isUniversalEffect(rawEffect.trim());
+    }
+
+    private isStopEffectCommand(payload: KeyValue): boolean {
+        const rawEffect = payload[LIGHT_PROPERTY.EFFECT];
+        return typeof rawEffect === "string" && STOP_EFFECT_VALUE_SET.has(rawEffect.trim().toLowerCase());
+    }
+
+    private async forwardStopEffectCommand(
+        entity: Z2MEntity,
+        payload: KeyValue,
+        endpointName?: string,
+    ): Promise<void> {
+        const requestedEffect = String(payload[LIGHT_PROPERTY.EFFECT]).trim();
+        const resolved = this.getTargetDevices(entity).map((device) => ({
+            device,
+            stopEffect: resolveStopEffectCommand(
+                this.explainCapabilities(device).capabilities.advertisedEffects,
+                requestedEffect,
+            ),
+        }));
+
+        if (entity.isDevice()) {
+            const nextPayload = buildStopEffectPayload(payload, resolved[0]?.stopEffect);
+            await this.forwardTranslatedOrPublishState(entity, nextPayload, endpointName);
+            return;
+        }
+
+        const uniqueStopEffects = new Set(resolved.map((entry) => entry.stopEffect));
+        if (uniqueStopEffects.size <= 1) {
+            const nextPayload = buildStopEffectPayload(payload, resolved[0]?.stopEffect);
+            await this.forwardTranslatedOrPublishState(entity, nextPayload, endpointName);
+            return;
+        }
+
+        let forwardedAny = false;
+        for (const {device, stopEffect} of resolved) {
+            const nextPayload = buildStopEffectPayload(payload, stopEffect);
+            if (Object.keys(nextPayload).length > 0) {
+                this.forwardToStandardSet(device, JSON.stringify(nextPayload));
+                forwardedAny = true;
+            }
+        }
+        if (!forwardedAny && this.state.exists(entity)) {
+            await this.publishEntityState(entity, this.state.get(entity), STATE_CHANGE_REASON_UNIVERSAL_EFFECT);
+        }
+    }
+
+    private async forwardTranslatedOrPublishState(
+        entity: Z2MEntity,
+        nextPayload: KeyValue,
+        endpointName?: string,
+    ): Promise<void> {
+        if (Object.keys(nextPayload).length > 0) {
+            this.forwardToStandardSet(entity, JSON.stringify(nextPayload), endpointName);
+            return;
+        }
+        if (this.state.exists(entity)) {
+            await this.publishEntityState(entity, this.state.get(entity), STATE_CHANGE_REASON_UNIVERSAL_EFFECT);
+        }
     }
 
     /**

@@ -23,4 +23,5 @@ export const DEFAULT_CONFIG: UniversalEffectsConfig = {
     },
     device_overrides: {},
     group_overrides: {},
+    sync_groups: {},
 };

@@ -1,40 +1,27 @@
 /**
  * Single source of truth for all domain constants, limits, topic markers, and tolerances.
  */
+import {EFFECT_CATALOG} from "../core/effects/catalog.js";
+import type {AnimatedEffectName, EffectCatalogEntry, UniversalEffectName} from "../types/effects.js";
 
 /**
- * Animated palette effects: every bulb starts on a random palette colour, then moves to another
- * palette colour on its own random schedule. Named here so no logic repeats a string literal.
- * These are always software colour cycles: a native effect brings its own colours and timing, which
- * would replace the palette and its schedule, so resolution never activates one for these names.
+ * When a palette cycle runs for an effect:
+ * - `always`: skips native/substitution tiers and always cycles colours in `basic_rgb`.
+ * - `fallback`: tries native/substitution first, and cycles colours if the bulb falls back to `basic_rgb`.
  */
-export const CHRISTMAS_EFFECT_NAME = "christmas";
-export const HALLOWEEN_EFFECT_NAME = "halloween";
-export const PATRIOTIC_EFFECT_NAME = "patriotic";
-export const EASTER_EFFECT_NAME = "easter";
-export const JUNETEENTH_EFFECT_NAME = "juneteenth";
-export const MARINE_CORPS_EFFECT_NAME = "marine_corps";
-export const NEW_YEARS_EFFECT_NAME = "new_years";
-export const ST_PATRICKS_EFFECT_NAME = "st_patricks";
-export const THANKSGIVING_EFFECT_NAME = "thanksgiving";
-export const VALENTINES_EFFECT_NAME = "valentines";
-/** `prism` cycles a rich, vibrant spectrum by default and any supplied palette on request. */
-export const PRISM_EFFECT_NAME = "prism";
+export const PALETTE_CYCLE_TRIGGERS = ["always", "fallback"] as const;
 
-/** The closed set of effects whose palette changes over time. */
-export const ANIMATED_EFFECT_NAMES = [
-    CHRISTMAS_EFFECT_NAME,
-    HALLOWEEN_EFFECT_NAME,
-    PATRIOTIC_EFFECT_NAME,
-    EASTER_EFFECT_NAME,
-    JUNETEENTH_EFFECT_NAME,
-    MARINE_CORPS_EFFECT_NAME,
-    NEW_YEARS_EFFECT_NAME,
-    ST_PATRICKS_EFFECT_NAME,
-    THANKSGIVING_EFFECT_NAME,
-    VALENTINES_EFFECT_NAME,
-    PRISM_EFFECT_NAME,
-] as const;
+const CATALOG_ENTRIES = Object.entries(EFFECT_CATALOG) as [UniversalEffectName, EffectCatalogEntry][];
+
+/**
+ * Animated palette effects (`trigger: "always"`): every bulb starts on a random palette colour,
+ * then moves to another palette colour on its own random schedule. A native effect brings its own
+ * colours and timing, which would replace the palette and its schedule, so resolution never
+ * activates one for these names.
+ */
+export const ANIMATED_EFFECT_NAMES: readonly AnimatedEffectName[] = CATALOG_ENTRIES.filter(
+    ([, entry]) => entry.paletteCycle?.trigger === "always",
+).map(([name]) => name as AnimatedEffectName);
 
 /** Derived lookup so the scheduler gate and state normalization share one membership check. */
 export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EFFECT_NAMES);
@@ -44,36 +31,11 @@ export const ANIMATED_EFFECT_NAME_SET: ReadonlySet<string> = new Set(ANIMATED_EF
  * first one the device advertises, so a previously running effect cannot tint or animate its
  * colours.
  */
-export const STOP_EFFECT_COMMAND_VALUES = ["stop_hue_effect", "stop_effect", "none"] as const;
+export const STOP_EFFECT_COMMAND_VALUES = ["stop_hue_effect", "stop_effect", "finish_effect", "none"] as const;
 
-export const UNIVERSAL_EFFECTS = [
-    "cosmos",
-    "underwater",
-    "sunbeam",
-    "enchant",
-    "sunset",
-    "sunrise",
-    "candle",
-    "fireplace",
-    "sparkle",
-    "opal",
-    "glisten",
-    "colorloop",
-    "blink",
-    "breathe",
-    "okay",
-    CHRISTMAS_EFFECT_NAME,
-    HALLOWEEN_EFFECT_NAME,
-    PATRIOTIC_EFFECT_NAME,
-    EASTER_EFFECT_NAME,
-    JUNETEENTH_EFFECT_NAME,
-    MARINE_CORPS_EFFECT_NAME,
-    NEW_YEARS_EFFECT_NAME,
-    ST_PATRICKS_EFFECT_NAME,
-    THANKSGIVING_EFFECT_NAME,
-    VALENTINES_EFFECT_NAME,
-    PRISM_EFFECT_NAME,
-] as const;
+export const UNIVERSAL_EFFECTS: readonly UniversalEffectName[] = Object.keys(
+    EFFECT_CATALOG,
+) as UniversalEffectName[];
 
 export const RENDERING_STRATEGIES = [
     "native",
@@ -136,6 +98,9 @@ export const EFFECT_SETTING_KEYS = {
     COLOR: "effect_color",
     SPEED: "effect_speed",
     MODE: "effect_mode",
+    SYNC_ID: "effect_sync_id",
+    OVERLAY: "effect_overlay",
+    OVERLAY_SPEED: "effect_overlay_speed",
 } as const;
 
 /**
@@ -177,6 +142,12 @@ export const GROUP_EFFECT_MODE_SET: ReadonlySet<string> = new Set(GROUP_EFFECT_M
  * distinct from the per-device cycles keyed by IEEE address.
  */
 export const GROUP_CYCLE_KEY_PREFIX = "group:";
+
+/**
+ * Key prefix for a palette cycle shared across ungrouped bulbs via `effect_sync_id`, keeping those
+ * schedules distinct from per-device cycles (IEEE address) and `group:` cycles.
+ */
+export const SYNC_CYCLE_KEY_PREFIX = "sync:";
 
 /**
  * `effect_speed` uses the same 0-1 scale as the Hue `effect_speed` input (0 = slowest, 1 = fastest)
@@ -265,6 +236,12 @@ export const ZIGBEE_LIMITS = {
  * Animated palette effect schedule bounds: each bulb waits a random dwell before fading to its next
  * colour, and every colour change ramps over a randomly chosen transition.
  */
+export const EFFECT_CYCLE_ATTRIBUTES = {
+    DWELL_SECONDS: "effect_dwell_seconds",
+    TRANSITION_SECONDS: "effect_transition_seconds",
+    NEXT_CHANGE: "effect_next_change",
+} as const;
+
 export const EFFECT_CYCLE_TIMING = {
     MIN_DWELL_MS: 60 * 1000,
     MAX_DWELL_MS: 30 * 60 * 1000,
@@ -281,6 +258,16 @@ export const STATE_TOLERANCES = {
     HUE_DELTA: 5,
     SATURATION_DELTA: 4,
     ECHO_CONFIRMATION_GRACE_MS: 5000,
+} as const;
+
+/**
+ * Looser tolerances used only when checking if a bulb's current physical color already belongs to
+ * an animated effect's palette across color spaces (e.g. Hue HS/XY vs sRGB palette entries).
+ */
+export const PALETTE_MATCH_TOLERANCES = {
+    HUE_DELTA: 12,
+    SATURATION_DELTA: 15,
+    XY_DELTA: 0.08,
 } as const;
 
 /**
@@ -323,12 +310,9 @@ export const LEGACY_HUE_OVERRIDE = {
 /**
  * Native effects known to ignore static color parameters across Zigbee lights.
  */
-export const NON_COLOR_MODIFIABLE_NATIVE_EFFECTS = [
-    "colorloop",
-    "blink",
-    "breathe",
-    "okay",
-] as const;
+export const NON_COLOR_MODIFIABLE_NATIVE_EFFECTS: readonly UniversalEffectName[] = CATALOG_ENTRIES.filter(
+    ([, entry]) => entry.supportsColorOverrideWithNative === false,
+).map(([name]) => name);
 
 /** Derived lookup so effect definitions and capability discovery share one membership check. */
 export const NON_COLOR_MODIFIABLE_NATIVE_EFFECT_SET: ReadonlySet<string> = new Set(

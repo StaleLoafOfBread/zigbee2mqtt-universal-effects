@@ -1,12 +1,17 @@
 import {colorToPayloadValue, colorsApproximatelyMatch} from "../core/resolution/color.js";
 import type {NormalizedColor} from "../types/effects.js";
 import type {ResolvedEffectPlan} from "../types/execution.js";
-import {countPaletteUsage, type PaletteCycleIndexPicker, pickNextCycleIndex} from "./palette-cycle.js";
+import {
+    type PaletteCycleIndexPicker,
+    pickLeastUsedIndex,
+    pickNextCycleIndex,
+} from "./palette-cycle.js";
 
 function pickUnusedColor(
     palette: readonly NormalizedColor[],
     shown: readonly NormalizedColor[],
     randomFn: () => number,
+    globalColorsInUse: readonly NormalizedColor[],
 ): NormalizedColor | undefined {
     const unused = palette.filter(
         (candidate) => !shown.some((color) => colorsApproximatelyMatch(color, candidate)),
@@ -14,7 +19,9 @@ function pickUnusedColor(
     if (unused.length === 0) {
         return undefined;
     }
-    return unused[Math.min(unused.length - 1, Math.floor(randomFn() * unused.length))];
+    const candidates = unused.map((_, index) => index);
+    const pickedIndex = pickLeastUsedIndex(unused, candidates, [], [...globalColorsInUse, ...shown], randomFn);
+    return unused[pickedIndex];
 }
 
 /**
@@ -22,19 +29,26 @@ function pickUnusedColor(
  * one. Plans are resolved one bulb at a time, so a shared `palette_selection` choice (or `first`)
  * would otherwise hand several members the same colour until their first step. A plan whose colour
  * no earlier member is showing keeps the colour resolution chose; a repeated one moves to a palette
- * colour nobody has yet, as long as the palette still has one.
+ * colour nobody has yet, as long as the palette still has one, breaking ties by least global
+ * usage and then randomly.
  */
 export function ensureDistinctStartColors(
     plans: readonly ResolvedEffectPlan[],
     palette: readonly NormalizedColor[],
     randomFn: () => number,
+    globalColorsInUse: readonly NormalizedColor[] = [],
+    alreadyShownInGroup: readonly NormalizedColor[] = [],
 ): readonly ResolvedEffectPlan[] {
     const cyclingPlans = plans.filter((plan) => plan.selectedColor !== undefined);
-    if (cyclingPlans.length < 2 || palette.length < 2) {
+    if (
+        cyclingPlans.length === 0 ||
+        palette.length < 2 ||
+        (cyclingPlans.length < 2 && alreadyShownInGroup.length === 0)
+    ) {
         return plans;
     }
 
-    const shown: NormalizedColor[] = [];
+    const shown: NormalizedColor[] = [...alreadyShownInGroup];
     const replacements = new Map<string, ResolvedEffectPlan>();
 
     for (const plan of cyclingPlans) {
@@ -42,7 +56,7 @@ export function ensureDistinctStartColors(
         const colorAlreadyShown = shown.some((shownColor) => colorsApproximatelyMatch(shownColor, color));
 
         if (colorAlreadyShown) {
-            const replacement = pickUnusedColor(palette, shown, randomFn);
+            const replacement = pickUnusedColor(palette, shown, randomFn, globalColorsInUse);
             if (replacement !== undefined) {
                 replacements.set(plan.deviceId, {
                     ...plan,
@@ -60,17 +74,6 @@ export function ensureDistinctStartColors(
     return plans.map((plan) => replacements.get(plan.deviceId) ?? plan);
 }
 
-/** Picks the least-used of `candidates`, breaking ties randomly. `candidates` must not be empty. */
-function pickBalancedIndex(
-    candidates: readonly number[],
-    usage: readonly number[],
-    randomFn: () => number,
-): number {
-    const leastUsed = Math.min(...candidates.map((index) => usage[index] ?? 0));
-    const balanced = candidates.filter((index) => (usage[index] ?? 0) === leastUsed);
-    return balanced[Math.min(balanced.length - 1, Math.floor(randomFn() * balanced.length))]!;
-}
-
 /**
  * Builds the picker an `individual_distinct` group uses so a palette step never puts two bulbs on
  * one colour while another palette colour is free, and never leaves every bulb on one colour once
@@ -79,7 +82,8 @@ function pickBalancedIndex(
  * The bulb first takes the scheduler's normal choice. When another member already shows that
  * colour, it moves to a palette colour nobody else shows; only when there is no such colour,
  * because the group already uses the whole palette, does it fall back to the least-shown colour
- * that does not leave the group identical. Both choices break ties randomly.
+ * in the area that does not leave the group identical. Both choices break area ties by lowest
+ * global usage and then randomly.
  *
  * `colors` is the live record of what each member is showing, shared with the executor that updates
  * it on every step and on every request.
@@ -101,8 +105,8 @@ export function createDistinctCycleIndexPicker(
             return current !== undefined && colorsApproximatelyMatch(current, color);
         });
 
-    return (palette, currentIndex, colorsInUse, mode, randomFn) => {
-        const picked = pickNextCycleIndex(palette, currentIndex, colorsInUse, mode, randomFn);
+    return (palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse = []) => {
+        const picked = pickNextCycleIndex(palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse);
         const pickedColor = palette[picked];
         if (others.length === 0 || pickedColor === undefined || !isShownByAnotherMember(pickedColor)) {
             return picked;
@@ -134,6 +138,6 @@ export function createDistinctCycleIndexPicker(
             return picked;
         }
 
-        return pickBalancedIndex(candidates, countPaletteUsage(palette, colorsInUse), randomFn);
+        return pickLeastUsedIndex(palette, candidates, colorsInUse, globalColorsInUse, randomFn);
     };
 }

@@ -552,6 +552,104 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         }
     });
 
+    it("translates effect 'none' and 'off' to a device's supported stop_effect value", async () => {
+        const nightlight = createIkeaRgbBulb("0x01", "Nightlight", [
+            "blink",
+            "breathe",
+            "okay",
+            "channel_change",
+            "finish_effect",
+            "stop_effect",
+        ]);
+        const hue = createIkeaRgbBulb("0x02", "Hue Lamp", ["stop_hue_effect", "candle"]);
+        const runtime = createMockRuntime([nightlight, hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Nightlight/universal_effect",
+            message: JSON.stringify({effect: "none"}),
+        });
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Hue Lamp/universal_effect",
+            message: JSON.stringify({effect: "off"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const nightlightSet = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Nightlight/set",
+        );
+        const hueSet = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Hue Lamp/set",
+        );
+        expect(nightlightSet.map((message) => JSON.parse(message.message))).toEqual([{effect: "stop_effect"}]);
+        expect(hueSet.map((message) => JSON.parse(message.message))).toEqual([{effect: "stop_hue_effect"}]);
+
+        await ext.stop();
+    });
+
+    it("strips unsupported stop effects on devices without native effects and keeps other properties", async () => {
+        const plainLight = createIkeaRgbBulb("0x01", "Plain Light", []);
+        const runtime = createMockRuntime([plainLight]);
+        runtime.physicalStates.set(plainLight.ID, {state: "ON", brightness: 200});
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Plain Light/universal_effect",
+            message: JSON.stringify({effect: "off"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(runtime.emittedMqttMessages.filter((message) => message.topic === "zigbee2mqtt/Plain Light/set")).toEqual(
+            [],
+        );
+        expect(runtime.publishedMqtt.some((entry) => entry.topic === "zigbee2mqtt/Plain Light")).toBe(true);
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Plain Light/universal_effect",
+            message: JSON.stringify({effect: "off", brightness: 128}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const setMessages = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Plain Light/set",
+        );
+        expect(setMessages.map((message) => JSON.parse(message.message))).toEqual([{brightness: 128}]);
+
+        await ext.stop();
+    });
+
+    it("forwards per-member stop effects when a group has mixed stop-effect support", async () => {
+        const nightlight = createIkeaRgbBulb("0x01", "Nightlight", ["blink", "finish_effect", "stop_effect"]);
+        const hue = createIkeaRgbBulb("0x02", "Hue Lamp", ["stop_hue_effect", "candle"]);
+        const room = createMockGroup(12, "Mixed Room", [nightlight, hue]);
+        const runtime = createMockRuntime([nightlight, hue], [room]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/Mixed Room/universal_effect",
+            message: JSON.stringify({effect: "off"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const groupSets = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Mixed Room/set",
+        );
+        const nightlightSet = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Nightlight/set",
+        );
+        const hueSet = runtime.emittedMqttMessages.filter(
+            (message) => message.topic === "zigbee2mqtt/Hue Lamp/set",
+        );
+        expect(groupSets).toEqual([]);
+        expect(nightlightSet.map((message) => JSON.parse(message.message))).toEqual([{effect: "stop_effect"}]);
+        expect(hueSet.map((message) => JSON.parse(message.message))).toEqual([{effect: "stop_hue_effect"}]);
+
+        await ext.stop();
+    });
+
     it("keeps cycling a group member that was running a native effect when the request arrived", async () => {
         vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
         try {
@@ -776,5 +874,57 @@ describe("Zigbee2MQTT Extension Integration & No-Animation Verification", () => 
         // Only the animated palette effects cycle over time: every other effect is one static
         // command, and this asserts the timer exception cannot spread beyond its single module.
         expect(offenders).toEqual([allowedTimerOwner]);
+    });
+
+    it("exposes effect cycle timing attributes in adjustMessageBeforePublish and discovery config", async () => {
+        const hue = createNewHueBulb("0x01", "living_room/lamp");
+        const runtime = createMockRuntime([hue]);
+        const ext = createExtension(runtime);
+        await ext.start();
+
+        // Discovery patches json_attributes_topic and json_attributes_template when state_topic is present.
+        const discoveryTopic = "homeassistant/light/0x01/light/config";
+        runtime.eventBus.emitMQTTMessagePublished({
+            topic: discoveryTopic,
+            payload: JSON.stringify({
+                schema: "json",
+                command_topic: "zigbee2mqtt/living_room/lamp/set",
+                state_topic: "zigbee2mqtt/living_room/lamp",
+                effect: true,
+                effect_list: ["blink"],
+            }),
+        });
+        await Promise.resolve();
+        const patched = JSON.parse(
+            runtime.publishedMqtt.find((m) => m.topic === discoveryTopic)!.payload,
+        ) as Record<string, unknown>;
+        expect(patched.json_attributes_topic).toBe("zigbee2mqtt/living_room/lamp");
+        expect(typeof patched.json_attributes_template).toBe("string");
+        expect(String(patched.json_attributes_template)).toContain("effect_dwell_seconds");
+        expect(String(patched.json_attributes_template)).toContain("effect_transition_seconds");
+        expect(String(patched.json_attributes_template)).toContain("effect_next_change");
+
+        // When idle, timing attributes are cleared to null.
+        const idleOutgoing: Record<string, unknown> = {state: "ON"};
+        ext.adjustMessageBeforePublish(hue, idleOutgoing);
+        expect(idleOutgoing.effect_dwell_seconds).toBeNull();
+        expect(idleOutgoing.effect_transition_seconds).toBeNull();
+        expect(idleOutgoing.effect_next_change).toBeNull();
+
+        // Start an animated cycle and verify timing attributes are populated.
+        runtime.eventBus.emitMQTTMessage({
+            topic: "zigbee2mqtt/living_room/lamp/universal_effect",
+            message: JSON.stringify({effect: "christmas"}),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const activeOutgoing: Record<string, unknown> = {state: "ON", effect: "none"};
+        ext.adjustMessageBeforePublish(hue, activeOutgoing);
+        expect(typeof activeOutgoing.effect_dwell_seconds).toBe("number");
+        expect(typeof activeOutgoing.effect_transition_seconds).toBe("number");
+        expect(typeof activeOutgoing.effect_next_change).toBe("string");
+        expect(Number.isNaN(Date.parse(String(activeOutgoing.effect_next_change)))).toBe(false);
+
+        await ext.stop();
     });
 });

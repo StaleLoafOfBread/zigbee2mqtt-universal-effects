@@ -131,6 +131,32 @@ function sanitizeGroupOverrides(raw: unknown): Record<string, GroupOverrideConfi
     return groupOverrides;
 }
 
+function sanitizeSyncGroups(raw: unknown): Record<string, readonly string[]> {
+    const syncGroups: Record<string, readonly string[]> = {};
+    if (!isRecord(raw)) {
+        return syncGroups;
+    }
+
+    for (const [key, value] of Object.entries(raw)) {
+        const syncId = key.trim();
+        if (syncId.length === 0 || !Array.isArray(value)) {
+            continue;
+        }
+        const members = [
+            ...new Set(
+                value
+                    .filter((entry): entry is string => typeof entry === "string")
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry.length > 0),
+            ),
+        ];
+        if (members.length > 0) {
+            syncGroups[syncId] = members;
+        }
+    }
+    return syncGroups;
+}
+
 /**
  * Validates and merges a raw partial configuration with DEFAULT_CONFIG.
  * Rejects unsupported palette strategies (such as "cycle") to enforce the no-animation rule.
@@ -209,6 +235,7 @@ export function validateConfig(raw?: PartialUniversalEffectsConfig | unknown): U
         },
         device_overrides: sanitizeDeviceOverrides(raw.device_overrides),
         group_overrides: sanitizeGroupOverrides(raw.group_overrides),
+        sync_groups: sanitizeSyncGroups(raw.sync_groups),
     };
 }
 

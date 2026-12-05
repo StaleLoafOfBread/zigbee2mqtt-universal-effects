@@ -1,4 +1,9 @@
-import {MIN_LIGHT_DISCOVERY_TOPIC_SEGMENTS, TOPIC_CONSTANTS, UNIVERSAL_EFFECTS} from "../constants/index.js";
+import {
+    EFFECT_CYCLE_ATTRIBUTES,
+    MIN_LIGHT_DISCOVERY_TOPIC_SEGMENTS,
+    TOPIC_CONSTANTS,
+    UNIVERSAL_EFFECTS,
+} from "../constants/index.js";
 import type {KeyValue} from "../types/z2m.js";
 import {isRecord} from "../utils/guards.js";
 import {rewriteSetTopicToUniversal} from "./topic.js";
@@ -98,8 +103,10 @@ export function patchLightDiscoveryMessage(
     const universalSuffix = `/${TOPIC_CONSTANTS.UNIVERSAL_COMMAND_SEGMENT}`;
     const alreadyUniversalTopic = commandTopic.endsWith(universalSuffix);
     const alreadyHasEffects = parsed.effect === true && hasAllUniversalEffects(parsed.effect_list);
+    const needsAttributesConfig =
+        typeof parsed.state_topic === "string" && typeof parsed.json_attributes_topic !== "string";
 
-    if (alreadyUniversalTopic && alreadyHasEffects) {
+    if (alreadyUniversalTopic && alreadyHasEffects && !needsAttributesConfig) {
         return {patched: false, relativeTopic, payload: rawPayload};
     }
 
@@ -108,8 +115,19 @@ export function patchLightDiscoveryMessage(
         return {patched: false, relativeTopic, payload: rawPayload};
     }
 
+    const attributesPatch: KeyValue = needsAttributesConfig
+        ? {
+              json_attributes_topic: parsed.state_topic,
+              json_attributes_template:
+                  `{{ {'${EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS}': value_json.${EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS} | default(none), ` +
+                  `'${EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS}': value_json.${EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS} | default(none), ` +
+                  `'${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE}': value_json.${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE} | default(none)} | tojson }}`,
+          }
+        : {};
+
     const patchedPayload: KeyValue = {
         ...parsed,
+        ...attributesPatch,
         command_topic: nextCommandTopic,
         effect: true,
         effect_list: mergeEffectLists(parsed.effect_list),

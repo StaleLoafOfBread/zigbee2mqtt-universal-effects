@@ -2,8 +2,10 @@ import {describe, expect, it} from "vitest";
 import {discoverDeviceCapabilities} from "../src/core/capabilities/discovery.js";
 import {DEFAULT_CONFIG} from "../src/config/defaults.js";
 import {validateConfig} from "../src/config/validation.js";
+import {buildEffectDefinition, EFFECT_DEFINITIONS} from "../src/core/effects/definitions.js";
 import {parseEffectRequest} from "../src/core/resolution/color.js";
-import {resolveEffectForDevice} from "../src/core/resolution/resolver.js";
+import {resolveEffectForDevice, resolveStopEffectCommand} from "../src/core/resolution/resolver.js";
+import type {EffectDefinition, UniversalEffectName} from "../src/types/effects.js";
 import {
     createBrightnessOnlyBulb,
     createIkeaRgbBulb,
@@ -215,5 +217,198 @@ describe("Effect Resolution Priority", () => {
         const sensorCaps = discoverDeviceCapabilities(sensor, DEFAULT_CONFIG);
         const cosmosReq = parseEffectRequest({effect: "cosmos"})!;
         expect(resolveEffectForDevice(cosmosReq, sensorCaps, {config: DEFAULT_CONFIG}).ok).toBe(false);
+    });
+});
+
+describe("Stop Effect Resolution", () => {
+    it("preserves the requested stop effect when the device advertises it", () => {
+        expect(resolveStopEffectCommand(["stop_hue_effect", "stop_effect", "none"], "none")).toBe("none");
+        expect(resolveStopEffectCommand(["stop_effect", "finish_effect"], "finish_effect")).toBe("finish_effect");
+    });
+
+    it("falls back in priority order stop_hue_effect > stop_effect > finish_effect > none", () => {
+        expect(resolveStopEffectCommand(["none", "finish_effect", "stop_effect", "stop_hue_effect"], "off")).toBe(
+            "stop_hue_effect",
+        );
+        expect(resolveStopEffectCommand(["none", "finish_effect", "stop_effect"], "off")).toBe("stop_effect");
+        expect(resolveStopEffectCommand(["none", "finish_effect"], "off")).toBe("finish_effect");
+        expect(resolveStopEffectCommand(["none", "blink"], "off")).toBe("none");
+    });
+
+    it("returns undefined when the device advertises no stop effect", () => {
+        expect(resolveStopEffectCommand(["blink", "breathe"], "none")).toBeUndefined();
+        expect(resolveStopEffectCommand([], "off")).toBeUndefined();
+    });
+});
+
+describe("Animated Palette Overlay Resolution", () => {
+    it("applies color-modifiable native effect_overlay on supported Hue bulbs", () => {
+        const newHue = createNewHueBulb();
+        const caps = discoverDeviceCapabilities(newHue, DEFAULT_CONFIG);
+        const req = parseEffectRequest({effect: "prism", effect_overlay: "sunbeam"})!;
+        const res = resolveEffectForDevice(req, caps, {config: DEFAULT_CONFIG});
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
+        expect(res.plan.physicalEffect).toBe("sunbeam");
+        expect(res.plan.payload.effect).toBe("sunbeam");
+        expect(res.plan.payload.color).toBeDefined();
+    });
+
+    it("substitutes a color-modifiable preferred overlay on legacy Hue and falls back cleanly on plain RGB", () => {
+        const legacyHue = createLegacyHueBulb();
+        const legacyCaps = discoverDeviceCapabilities(legacyHue, DEFAULT_CONFIG);
+        const req = parseEffectRequest({effect: "prism", effect_overlay: "sunbeam"})!;
+        const legacyRes = resolveEffectForDevice(req, legacyCaps, {config: DEFAULT_CONFIG});
+
+        expect(legacyRes.ok).toBe(true);
+        if (!legacyRes.ok) return;
+        expect(legacyRes.plan.physicalEffect).toBe("candle");
+        expect(legacyRes.plan.payload.effect).toBe("candle");
+
+        const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
+        const ikeaCaps = discoverDeviceCapabilities(ikea, DEFAULT_CONFIG);
+        const ikeaRes = resolveEffectForDevice(req, ikeaCaps, {config: DEFAULT_CONFIG});
+
+        expect(ikeaRes.ok).toBe(true);
+        if (!ikeaRes.ok) return;
+        expect(ikeaRes.plan.physicalEffect).toBeNull();
+        expect(ikeaRes.plan.payload.effect).toBeUndefined();
+    });
+
+    it("forwards effect_overlay_speed as effect_speed on supported/substituted overlays and omits it otherwise", () => {
+        const newHue = createNewHueBulb();
+        const hueCaps = discoverDeviceCapabilities(newHue, DEFAULT_CONFIG);
+        const req = parseEffectRequest({effect: "prism", effect_overlay: "sunbeam", effect_overlay_speed: 0.2})!;
+        const hueRes = resolveEffectForDevice(req, hueCaps, {config: DEFAULT_CONFIG});
+
+        expect(hueRes.ok).toBe(true);
+        if (!hueRes.ok) return;
+        expect(hueRes.plan.payload.effect).toBe("sunbeam");
+        expect(hueRes.plan.payload.effect_speed).toBe(0.2);
+
+        const legacyHue = createLegacyHueBulb();
+        const legacyCaps = discoverDeviceCapabilities(legacyHue, DEFAULT_CONFIG);
+        const legacyRes = resolveEffectForDevice(req, legacyCaps, {config: DEFAULT_CONFIG});
+
+        expect(legacyRes.ok).toBe(true);
+        if (!legacyRes.ok) return;
+        expect(legacyRes.plan.payload.effect).toBe("candle");
+        expect(legacyRes.plan.payload.effect_speed).toBe(0.2);
+
+        const ikea = createIkeaRgbBulb("0x01", "IKEA", []);
+        const ikeaCaps = discoverDeviceCapabilities(ikea, DEFAULT_CONFIG);
+        const ikeaRes = resolveEffectForDevice(req, ikeaCaps, {config: DEFAULT_CONFIG});
+
+        expect(ikeaRes.ok).toBe(true);
+        if (!ikeaRes.ok) return;
+        expect(ikeaRes.plan.payload.effect).toBeUndefined();
+        expect(ikeaRes.plan.payload.effect_speed).toBeUndefined();
+    });
+});
+
+describe("Fallback Palette Cycle Resolution", () => {
+    const customSunbeam = buildEffectDefinition("sunbeam", {
+        ...EFFECT_DEFINITIONS.sunbeam,
+        paletteCycle: {
+            trigger: "fallback",
+            palette: [
+                [255, 200, 80],
+                [255, 160, 40],
+            ],
+            defaultSpeed: 0.4,
+            defaultMode: "sequence",
+        },
+    });
+    const customDefinitions: Readonly<Record<string, EffectDefinition>> = {
+        ...EFFECT_DEFINITIONS,
+        sunbeam: customSunbeam,
+        custom_sunbeam: buildEffectDefinition("custom_sunbeam" as UniversalEffectName, {
+            description: "Custom sunbeam with animated fallback",
+            palette: [[255, 195, 75]],
+            defaultBrightnessPct: 85,
+            fallbackColorTempKelvin: 2700,
+            fallbackColorTempBrightnessPct: 80,
+            preferredSubstitutions: [
+                {
+                    substitute: "candle",
+                    description: "Warm golden flicker",
+                    requiresColorModification: true,
+                },
+            ],
+            paletteCycle: {
+                trigger: "fallback",
+                palette: [
+                    [255, 210, 100],
+                    [255, 150, 30],
+                ],
+            },
+        }),
+    };
+
+    it("prefers Tier 1 native and Tier 2 native_substitution before falling back to an animated basic_rgb cycle", () => {
+        const req = parseEffectRequest({effect: "sunbeam"})!;
+
+        const newHueCaps = discoverDeviceCapabilities(createNewHueBulb(), DEFAULT_CONFIG);
+        const hueRes = resolveEffectForDevice(req, newHueCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+        });
+        expect(hueRes.ok).toBe(true);
+        if (!hueRes.ok) return;
+        expect(hueRes.plan.renderingStrategy).toBe("native");
+        expect(hueRes.plan.physicalEffect).toBe("sunbeam");
+        expect(hueRes.plan.usesPaletteCycle).toBe(false);
+
+        const legacyCaps = discoverDeviceCapabilities(createLegacyHueBulb(), DEFAULT_CONFIG);
+        const legacyRes = resolveEffectForDevice(req, legacyCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+        });
+        expect(legacyRes.ok).toBe(true);
+        if (!legacyRes.ok) return;
+        expect(legacyRes.plan.renderingStrategy).toBe("native_substitution");
+        expect(legacyRes.plan.physicalEffect).toBe("candle");
+        expect(legacyRes.plan.usesPaletteCycle).toBe(false);
+
+        const ikeaCaps = discoverDeviceCapabilities(createIkeaRgbBulb("0x01", "IKEA", ["stop_effect"]), DEFAULT_CONFIG);
+        const ikeaRes = resolveEffectForDevice(req, ikeaCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+            paletteStrategyOverride: "first",
+        });
+        expect(ikeaRes.ok).toBe(true);
+        if (!ikeaRes.ok) return;
+        expect(ikeaRes.plan.renderingStrategy).toBe("basic_rgb");
+        expect(ikeaRes.plan.physicalEffect).toBeNull();
+        expect(ikeaRes.plan.usesPaletteCycle).toBe(true);
+        expect(ikeaRes.plan.payload.effect).toBe("stop_effect");
+        expect(ikeaRes.plan.payload.color).toEqual({r: 255, g: 200, b: 80});
+
+        const ctCaps = discoverDeviceCapabilities(createTunableWhiteBulb(), DEFAULT_CONFIG);
+        const ctRes = resolveEffectForDevice(req, ctCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+        });
+        expect(ctRes.ok).toBe(true);
+        if (!ctRes.ok) return;
+        expect(ctRes.plan.renderingStrategy).toBe("tunable_white");
+        expect(ctRes.plan.usesPaletteCycle).toBe(false);
+    });
+
+    it("supports a newly defined custom effect with fallback palette cycling", () => {
+        const ikeaCaps = discoverDeviceCapabilities(createIkeaRgbBulb("0x02", "IKEA 2", []), DEFAULT_CONFIG);
+        const res = resolveEffectForDevice(parseEffectRequest({effect: "custom_sunbeam"})!, ikeaCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+            paletteStrategyOverride: "first",
+        });
+
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.plan.renderingStrategy).toBe("basic_rgb");
+        expect(res.plan.usesPaletteCycle).toBe(true);
+        expect(res.plan.payload.color).toEqual({r: 255, g: 210, b: 100});
     });
 });

@@ -43,6 +43,7 @@ export interface UniversalEffectsConfig {
     readonly logging: LoggingConfig;
     readonly device_overrides: Readonly<Record<string, DeviceOverrideConfig>>;
     readonly group_overrides: Readonly<Record<string, {readonly palette_selection?: Partial<PaletteSelectionConfig>}>>;
+    readonly sync_groups: Readonly<Record<string, readonly string[]>>;
 }
 
 export type PartialUniversalEffectsConfig = {
@@ -55,4 +56,5 @@ export type PartialUniversalEffectsConfig = {
     readonly logging?: Partial<LoggingConfig>;
     readonly device_overrides?: Readonly<Record<string, DeviceOverrideConfig>>;
     readonly group_overrides?: Readonly<Record<string, {readonly palette_selection?: Partial<PaletteSelectionConfig>}>>;
+    readonly sync_groups?: Readonly<Record<string, readonly string[]>>;
 };

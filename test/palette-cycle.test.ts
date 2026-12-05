@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {validateConfig} from "../src/config/validation.js";
 import {EFFECT_CYCLE_TIMING, EFFECT_SPEED_LIMITS} from "../src/constants/index.js";
 import {DiagnosticLogger} from "../src/diagnostics/logger.js";
-import {EFFECT_DEFINITIONS} from "../src/core/effects/definitions.js";
+import {buildEffectDefinition, EFFECT_DEFINITIONS} from "../src/core/effects/definitions.js";
 import {EffectExecutor} from "../src/execution/executor.js";
 import {
     normalizeCyclePalette,
@@ -14,7 +14,7 @@ import {
 import {parseEffectRequest} from "../src/core/resolution/color.js";
 import {LogicalStateStore} from "../src/state/logical-state.js";
 import {reconcileStateReport} from "../src/state/normalization.js";
-import type {NormalizedColor, RgbTuple} from "../src/types/effects.js";
+import type {EffectDefinition, NormalizedColor, RgbTuple} from "../src/types/effects.js";
 import {
     createIkeaRgbBulb,
     createLegacyHueBulb,
@@ -115,6 +115,22 @@ describe("Animated palette effects", () => {
         const room = [red, white, blue, red];
         expect(pickNextCycleIndex(palette, 2, room, "random", ZERO_RANDOM)).toBe(1);
         expect(pickNextCycleIndex(palette, 2, room, "random", () => 0.99)).toBe(1);
+    });
+
+    it("breaks area ties by least-used colour globally, then randomly when global usage also ties", () => {
+        const palette = normalizeCyclePalette(EFFECT_DEFINITIONS.halloween.palette);
+        const green = palette[0]!;
+        const purple = palette[1]!;
+        const orange = palette[2]!;
+
+        // Area has only green, so purple and orange tie at 0 in the area; globally purple is in use,
+        // so orange wins regardless of randomFn.
+        expect(pickNextCycleIndex(palette, 0, [green], "random", ZERO_RANDOM, [green, purple])).toBe(2);
+        expect(pickNextCycleIndex(palette, 0, [green], "random", () => 0.99, [green, purple])).toBe(2);
+
+        // When both purple and orange tie globally as well, randomFn breaks the remaining tie.
+        expect(pickNextCycleIndex(palette, 0, [green], "random", ZERO_RANDOM, [green, purple, orange])).toBe(1);
+        expect(pickNextCycleIndex(palette, 0, [green], "random", () => 0.99, [green, purple, orange])).toBe(2);
     });
 
     it("sequence mode walks the palette in order and wraps", () => {
@@ -949,5 +965,434 @@ describe("Animated palette effects", () => {
 
         await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
         expect(transport.commands).toHaveLength(1);
+    });
+
+    it("shares colour and timing across ungrouped bulbs with the same effect_sync_id", async () => {
+        const bulbA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const bulbB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const runtime = createMockRuntime([bulbA, bulbB]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({palette_selection: {strategy: "random"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(
+            bulbA,
+            parseEffectRequest({effect: "halloween", effect_sync_id: "tall_lamp"})!,
+            {randomFn: () => 0.99},
+        );
+        await executor.execute(
+            bulbB,
+            parseEffectRequest({effect: "halloween", effect_sync_id: "tall_lamp"})!,
+            {randomFn: ZERO_RANDOM},
+        );
+
+        expect(transport.commands).toHaveLength(2);
+        const startA = transport.commands[0]!.payload.color;
+        const startB = transport.commands[1]!.payload.color;
+        expect(startB).toEqual(startA);
+
+        // One shared timer tick advances both bulbs to the same colour with the same transition.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        expect(transport.commands).toHaveLength(4);
+        const stepA = transport.commands.find((cmd, idx) => idx >= 2 && cmd.targetId === bulbA.ieeeAddr)!;
+        const stepB = transport.commands.find((cmd, idx) => idx >= 2 && cmd.targetId === bulbB.ieeeAddr)!;
+        expect(stepA.payload.color).toEqual(stepB.payload.color);
+        expect(stepA.payload.transition).toBe(stepB.payload.transition);
+        expect(stepA.payload.color).not.toEqual(startA);
+
+        // Cancelling bulbA leaves bulbB cycling on the shared schedule.
+        executor.cancelEffectCycle(bulbA.ieeeAddr);
+        const countAfterCancelA = transport.commands.length;
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        expect(transport.commands.length).toBe(countAfterCancelA + 1);
+        expect(transport.commands.at(-1)!.targetId).toBe(bulbB.ieeeAddr);
+
+        // Cancelling bulbB stops the shared schedule completely.
+        executor.cancelEffectCycle(bulbB.ieeeAddr);
+        const countAfterCancelB = transport.commands.length;
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS * 2);
+        expect(transport.commands.length).toBe(countAfterCancelB);
+    });
+
+    it("avoids race when concurrent requests share an effect_sync_id", async () => {
+        const bulbA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const bulbB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const runtime = createMockRuntime([bulbA, bulbB]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({palette_selection: {strategy: "random"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await Promise.all([
+            executor.execute(bulbA, parseEffectRequest({effect: "halloween", effect_sync_id: "tall_lamp"})!, {
+                randomFn: () => 0.99,
+            }),
+            executor.execute(bulbB, parseEffectRequest({effect: "halloween", effect_sync_id: "tall_lamp"})!, {
+                randomFn: ZERO_RANDOM,
+            }),
+        ]);
+
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.color).toEqual(transport.commands[0]!.payload.color);
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        expect(transport.commands).toHaveLength(4);
+        expect(transport.commands[2]!.payload.color).toEqual(transport.commands[3]!.payload.color);
+        expect(transport.commands[2]!.payload.transition).toBe(transport.commands[3]!.payload.transition);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("balances concurrent ungrouped bulbs in the same Zigbee group across distinct colours", async () => {
+        const bulbA = createNewHueBulb("0x01", "TV Left");
+        const bulbB = createNewHueBulb("0x02", "TV Right");
+        const familyRoom = createMockGroup(4, "Family Room", [bulbA, bulbB]);
+        const runtime = createMockRuntime([bulbA, bulbB], [familyRoom]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({palette_selection: {strategy: "random"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        // Both use ZERO_RANDOM simultaneously; bulbB must see bulbA's optimistic choice and pick a different colour.
+        await Promise.all([
+            executor.execute(bulbA, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM}),
+            executor.execute(bulbB, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM}),
+        ]);
+
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[0]!.payload.color).not.toEqual(transport.commands[1]!.payload.color);
+
+        // On subsequent ticks, both bulbs keep balancing against the room (not landing on the same colour).
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands).toHaveLength(4);
+        expect(transport.commands[2]!.payload.color).not.toEqual(transport.commands[3]!.payload.color);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("syncs ungrouped bulbs configured in sync_groups without effect_sync_id in the request", async () => {
+        const bulbA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const bulbB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const runtime = createMockRuntime([bulbA, bulbB]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "random"},
+                sync_groups: {
+                    tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01"],
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(bulbA, parseEffectRequest({effect: "halloween"})!, {randomFn: () => 0.99});
+        await executor.execute(bulbB, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM});
+
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.color).toEqual(transport.commands[0]!.payload.color);
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        expect(transport.commands).toHaveLength(4);
+        expect(transport.commands[2]!.payload.color).toEqual(transport.commands[3]!.payload.color);
+        expect(transport.commands[2]!.payload.transition).toBe(transport.commands[3]!.payload.transition);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("syncs configured sync_groups within a Zigbee group while keeping other members distinct", async () => {
+        const tallA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const tallB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const tvLeft = createNewHueBulb("0x03", "TV Left");
+        const jellyfish = createNewHueBulb("0x04", "Jellyfish Lamp");
+        const familyRoom = createMockGroup(4, "Family Room", [tallA, tallB, tvLeft, jellyfish]);
+        const runtime = createMockRuntime([tallA, tallB, tvLeft, jellyfish], [familyRoom]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "random"},
+                effect_group_mode: "individual_distinct",
+                sync_groups: {
+                    tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01"],
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(familyRoom, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM});
+
+        expect(transport.commands).toHaveLength(4);
+        const byTarget = new Map(transport.commands.map((cmd) => [cmd.targetId, cmd.payload.color]));
+        const tallColor = byTarget.get(tallA.ieeeAddr);
+        expect(byTarget.get(tallB.ieeeAddr)).toEqual(tallColor);
+        expect(byTarget.get(tvLeft.ieeeAddr)).not.toEqual(tallColor);
+        expect(byTarget.get(jellyfish.ieeeAddr)).not.toEqual(tallColor);
+        expect(byTarget.get(tvLeft.ieeeAddr)).not.toEqual(byTarget.get(jellyfish.ieeeAddr));
+
+        // On tick, tallA and tallB move together on one shared schedule while tvLeft and jellyfish step independently.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        const stepCommands = transport.commands.slice(4);
+        expect(stepCommands).toHaveLength(4);
+        const stepByTarget = new Map(stepCommands.map((cmd) => [cmd.targetId, cmd.payload]));
+        expect(stepByTarget.get(tallA.ieeeAddr)!.color).toEqual(stepByTarget.get(tallB.ieeeAddr)!.color);
+        expect(stepByTarget.get(tallA.ieeeAddr)!.transition).toBe(stepByTarget.get(tallB.ieeeAddr)!.transition);
+        expect(stepByTarget.get(tallA.ieeeAddr)!.color).not.toEqual(tallColor);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("keeps all sync_group members aligned when all 4 bulbs are concurrently re-triggered", async () => {
+        const tallA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const tallB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const tallC = createNewHueBulb("0x03", "Tall Lamp Outer 02");
+        const tallD = createNewHueBulb("0x04", "Tall Lamp Outer 03");
+        const bulbs = [tallA, tallB, tallC, tallD];
+        const runtime = createMockRuntime(bulbs);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "random"},
+                sync_groups: {
+                    tall_lamp: bulbs.map((b) => b.name),
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        // Initial run puts all 4 bulbs in an active sync cycle on palette[0].
+        await Promise.all(
+            bulbs.map((bulb) =>
+                executor.execute(bulb, parseEffectRequest({effect: "halloween"})!, {randomFn: ZERO_RANDOM}),
+            ),
+        );
+        expect(transport.commands).toHaveLength(4);
+        const initialColor = transport.commands[0]!.payload.color;
+
+        // Re-triggering all 4 concurrently: bulb 4 cancels the last member of the old sync cycle
+        // while bulbs 1-3 are still in-flight. Ref-counted pendingSyncColors keeps all 4 aligned.
+        await Promise.all(
+            bulbs.map((bulb, idx) =>
+                executor.execute(bulb, parseEffectRequest({effect: "halloween"})!, {
+                    randomFn: idx === 3 ? () => 0.99 : ZERO_RANDOM,
+                }),
+            ),
+        );
+        const retriggerCommands = transport.commands.slice(4);
+        expect(retriggerCommands).toHaveLength(4);
+        for (const cmd of retriggerCommands) {
+            expect(cmd.payload.color).toEqual(initialColor);
+        }
+
+        // Subsequent timer tick moves all 4 bulbs together to the same next colour.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        const tickCommands = transport.commands.slice(8);
+        expect(tickCommands).toHaveLength(4);
+        const nextColor = tickCommands[0]!.payload.color;
+        expect(nextColor).not.toEqual(initialColor);
+        for (const cmd of tickCommands) {
+            expect(cmd.payload.color).toEqual(nextColor);
+        }
+
+        executor.cancelEffectCycle();
+    });
+
+    it("keeps a bulb's existing palette colour when first applied and carries effect_overlay across ticks", async () => {
+        const bulb = createNewHueBulb("0x01", "TV Left");
+        const runtime = createMockRuntime([bulb]);
+        // Bulb is already on Hue gamut blue ({hue: 240, saturation: 100}).
+        runtime.physicalStates.set(bulb.ID, {
+            state: "ON",
+            brightness: 254,
+            color_mode: "xy",
+            color: {x: 0.1355, y: 0.0399, hue: 240, saturation: 100},
+        });
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({palette_selection: {strategy: "random"}}),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const customPalette: RgbTuple[] = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+        ];
+        // Even with ZERO_RANDOM (which would otherwise pick index 0 = red), blue is preserved.
+        await executor.execute(
+            bulb,
+            parseEffectRequest({effect: "prism", effect_color: customPalette, effect_overlay: "sunbeam"})!,
+            {randomFn: ZERO_RANDOM},
+        );
+
+        expect(transport.commands).toHaveLength(1);
+        expect(transport.commands[0]!.payload.color).toEqual({r: 0, g: 0, b: 255});
+        expect(transport.commands[0]!.payload.effect).toBe("sunbeam");
+
+        // Cycle tick keeps effect: "sunbeam" on the next palette step.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload.effect).toBe("sunbeam");
+        const activeColor = transport.commands[1]!.payload.color;
+        expect(activeColor).not.toEqual({r: 0, g: 0, b: 255});
+
+        // Toggling overlay off (e.g. TV resumed) keeps the bulb on its current palette colour.
+        await executor.execute(
+            bulb,
+            parseEffectRequest({effect: "prism", effect_color: customPalette})!,
+            {randomFn: () => 0.99},
+        );
+        expect(transport.commands).toHaveLength(3);
+        expect(transport.commands[2]!.payload.color).toEqual(activeColor);
+        expect(transport.commands[2]!.payload.effect).toBe("stop_hue_effect");
+
+        executor.cancelEffectCycle();
+    });
+
+    it("reports live dwellSeconds, transitionSeconds, and nextChangeAt from PaletteCycleScheduler.getTiming", () => {
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(undefined, "error"));
+        expect(scheduler.getTiming("0x01")).toBeUndefined();
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "christmas",
+            palette: EFFECT_DEFINITIONS.christmas.palette,
+            onTick: async () => {},
+            randomFn: ZERO_RANDOM,
+        });
+
+        const timing = scheduler.getTiming("0x01");
+        expect(timing).toBeDefined();
+        expect(timing!.dwellSeconds).toBe(Math.round(EFFECT_CYCLE_TIMING.MIN_DWELL_MS / 1000));
+        expect(timing!.transitionSeconds).toBe(
+            Math.round((EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS + EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS) / 2),
+        );
+        expect(Number.isNaN(Date.parse(timing!.nextChangeAt))).toBe(false);
+
+        scheduler.cancel("0x01");
+        expect(scheduler.getTiming("0x01")).toBeUndefined();
+    });
+
+    it("runs fallback palette cycles only on basic_rgb devices, honoring defaultSpeed/defaultMode and request overrides", async () => {
+        const sunbeamFallbackDefinitions: Readonly<Record<string, EffectDefinition>> = {
+            ...EFFECT_DEFINITIONS,
+            sunbeam: buildEffectDefinition("sunbeam", {
+                ...EFFECT_DEFINITIONS.sunbeam,
+                paletteCycle: {
+                    trigger: "fallback",
+                    palette: [
+                        [255, 195, 75],
+                        [255, 165, 45],
+                    ],
+                    defaultSpeed: 2,
+                    defaultMode: "sequence",
+                },
+            }),
+        };
+
+        const hue = createNewHueBulb("0xhue", "Hue");
+        const ikea = createIkeaRgbBulb("0xikea", "IKEA", ["stop_effect"]);
+        const group = createMockGroup(10, "Living Room", [hue, ikea]);
+        const runtime = createMockRuntime([hue, ikea], [group]);
+        const transport = new RecordingTransport();
+        const stateStore = new LogicalStateStore();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                effect_group_mode: "individual_distinct",
+                palette_selection: {strategy: "first"},
+            }),
+            stateStore,
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+            effectDefinitions: sunbeamFallbackDefinitions,
+        });
+
+        const report = await executor.execute(group, parseEffectRequest({effect: "sunbeam"})!, {
+            randomFn: ZERO_RANDOM,
+        });
+        expect(report.resolvedPlans.map((p) => [p.friendlyName, p.renderingStrategy, p.usesPaletteCycle])).toEqual([
+            ["Hue", "native", false],
+            ["IKEA", "basic_rgb", true],
+        ]);
+        expect(executor.getCycleTiming(hue)).toBeUndefined();
+        expect(executor.getCycleTiming(ikea)).toBeDefined();
+        // defaultSpeed: 2 => 2 minute dwell (120s).
+        expect(executor.getCycleTiming(ikea)!.dwellSeconds).toBe(120);
+
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[0]!.payload).toEqual({state: "ON", effect: "sunbeam"});
+        expect(transport.commands[1]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_effect",
+            color: {r: 255, g: 195, b: 75},
+            brightness: 229,
+        });
+
+        // Reconciling a stop_effect report or a colour fade keeps the logical effect on the basic_rgb fallback bulb.
+        const stopReport = reconcileStateReport(
+            ikea.ieeeAddr,
+            {state: "ON", effect: "stop_effect"},
+            stateStore,
+            Date.now(),
+            sunbeamFallbackDefinitions,
+        );
+        expect(stopReport.action).toBe("kept");
+        expect(stopReport.state.requested_effect).toBe("sunbeam");
+
+        const fadeReport = reconcileStateReport(
+            ikea.ieeeAddr,
+            {state: "ON", color: {r: 255, g: 180, b: 60}},
+            stateStore,
+            Date.now() + 10_000,
+            sunbeamFallbackDefinitions,
+        );
+        expect(fadeReport.action).toBe("kept");
+        expect(fadeReport.state.requested_effect).toBe("sunbeam");
+
+        // Advancing 2 minutes ticks IKEA sequentially to the second palette colour; Hue stays untouched.
+        await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+        expect(transport.commands).toHaveLength(3);
+        expect(transport.commands[2]!.targetName).toBe("IKEA");
+        expect(transport.commands[2]!.payload.color).toEqual({r: 255, g: 165, b: 45});
+
+        // Request-level effect_speed overrides paletteCycle.defaultSpeed.
+        await executor.execute(ikea, parseEffectRequest({effect: "sunbeam", effect_speed: 5})!, {
+            randomFn: ZERO_RANDOM,
+        });
+        expect(executor.getCycleTiming(ikea)!.dwellSeconds).toBe(300);
+
+        executor.cancelEffectCycle();
     });
 });

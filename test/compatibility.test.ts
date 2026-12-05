@@ -75,4 +75,19 @@ describe("Firmware Compatibility Overrides & Configuration Validation", () => {
             }),
         ).toThrow(/Invalid palette_selection\.strategy/);
     });
+
+    it("sanitizes and trims sync_groups entries", () => {
+        const config = validateConfig({
+            sync_groups: {
+                "  tall_lamp  ": ["  Tall Lamp Center ", "Tall Lamp Outer 01", "Tall Lamp Center", "", 123 as never],
+                "   ": ["Ignored"],
+                empty_group: ["  ", ""],
+                not_array: "invalid" as never,
+            },
+        });
+
+        expect(config.sync_groups).toEqual({
+            tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01"],
+        });
+    });
 });

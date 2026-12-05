@@ -46,6 +46,20 @@ describe("Distinct opening colours (individual_distinct group mode)", () => {
 
         expect(adjusted.map((entry) => entry.selectedColor)).toEqual([RED, GREEN, RED]);
     });
+
+    it("breaks unused start-colour ties by global usage, then randomly", () => {
+        const plans = [plan("a", RED), plan("b", RED)];
+
+        // Unused candidates for `b` are GREEN, BLUE, YELLOW; GREEN and BLUE are used globally, so YELLOW wins.
+        const adjusted = ensureDistinctStartColors(plans, palette, () => 0, [GREEN, BLUE]);
+        expect(adjusted.map((entry) => entry.selectedColor)).toEqual([RED, YELLOW]);
+
+        // When BLUE and YELLOW tie globally (both count 0), randomFn breaks the tie.
+        const tiedLow = ensureDistinctStartColors(plans, palette, () => 0, [GREEN]);
+        const tiedHigh = ensureDistinctStartColors(plans, palette, () => 0.99, [GREEN]);
+        expect(tiedLow[1]!.selectedColor).toBe(BLUE);
+        expect(tiedHigh[1]!.selectedColor).toBe(YELLOW);
+    });
 });
 
 describe("Distinct palette picks (individual_distinct group mode)", () => {
@@ -125,5 +139,25 @@ describe("Distinct palette picks (individual_distinct group mode)", () => {
         const palette = [RED, GREEN, BLUE];
 
         expect(picker("a", ["a"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
+    });
+
+    it("breaks area ties in distinct fallback by least global usage, then randomly", () => {
+        const colors = new Map([["b", GREEN]]);
+        const palette = [RED, GREEN, BLUE, YELLOW];
+
+        // Area snapshot omits GREEN (`b`'s colour), so `pickNextCycleIndex` picks GREEN (0 area use).
+        // `b` already shows GREEN, forcing `createDistinctCycleIndexPicker` into its fallback between
+        // BLUE and YELLOW (both at 1 in area). Globally BLUE is shown, so YELLOW wins regardless of dice.
+        expect(
+            picker("a", ["a", "b"], colors)(palette, 0, [RED, BLUE, YELLOW], "random", () => 0, [BLUE]),
+        ).toBe(3);
+
+        // When BLUE and YELLOW tie globally too, randomFn breaks the remaining tie.
+        expect(
+            picker("a", ["a", "b"], colors)(palette, 0, [RED, BLUE, YELLOW], "random", () => 0, [BLUE, YELLOW]),
+        ).toBe(2);
+        expect(
+            picker("a", ["a", "b"], colors)(palette, 0, [RED, BLUE, YELLOW], "random", () => 0.99, [BLUE, YELLOW]),
+        ).toBe(3);
     });
 });

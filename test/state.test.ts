@@ -327,4 +327,35 @@ describe("Logical Effect State Normalization", () => {
         expect(normalizeMessageBeforePublish(hue, outgoing, store, DEFAULT_CONFIG)).toBe(false);
         expect(outgoing.effect).toBeUndefined();
     });
+
+    it("confirms animated palette overlay effects, ignores stale stop echoes in window, and clears after", () => {
+        const store = new LogicalStateStore();
+        const newHue = createNewHueBulb("0x01", "New Hue");
+        const plan = resolveEffectForDevice(
+            parseEffectRequest({effect: "prism", effect_overlay: "sunbeam"})!,
+            discoverDeviceCapabilities(newHue, firstConfig),
+            {config: firstConfig},
+        );
+        if (!plan.ok) throw new Error("Expected plan");
+
+        expect(plan.plan.physicalEffect).toBe("sunbeam");
+        store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
+
+        // Stale "none" echo during the grace window must not clear the overlay effect.
+        const staleStop = reconcileStateReport("0x01", {state: "ON", effect: "none"}, store, 1500);
+        expect(staleStop.action).toBe("kept");
+        expect(staleStop.state.requested_effect).toBe("prism");
+
+        // Confirming "sunbeam" keeps logical effect as "prism".
+        const confirmed = reconcileStateReport("0x01", {state: "ON", effect: "sunbeam"}, store, 2000);
+        expect(confirmed.action).toBe("confirmed");
+
+        const outgoing: Record<string, unknown> = {state: "ON", effect: "sunbeam"};
+        expect(normalizeMessageBeforePublish(newHue, outgoing, store, DEFAULT_CONFIG)).toBe(true);
+        expect(outgoing.effect).toBe("prism");
+
+        // An external stop report after the echo window clears the logical effect.
+        const stopped = reconcileStateReport("0x01", {state: "ON", effect: "none"}, store, 20_000);
+        expect(stopped.action).toBe("cleared");
+    });
 });

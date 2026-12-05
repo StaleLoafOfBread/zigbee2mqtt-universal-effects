@@ -4,7 +4,12 @@ import {
     STATE_TOLERANCES,
     STOP_EFFECT_VALUE_SET,
 } from "../constants/index.js";
-import {isAnimatedEffect, isUniversalEffect} from "../core/effects/definitions.js";
+import {
+    EFFECT_DEFINITIONS,
+    getEffectDefinition,
+    hasPaletteCycle,
+    isUniversalEffect,
+} from "../core/effects/definitions.js";
 import {
     colorsApproximatelyMatch,
     extractUserBrightness,
@@ -12,6 +17,7 @@ import {
     extractUserColorTempMireds,
 } from "../core/resolution/color.js";
 import type {UniversalEffectsConfig} from "../types/config.js";
+import type {EffectDefinition, UniversalEffectName} from "../types/effects.js";
 import type {LogicalEffectState, ReconciliationResult} from "../types/state.js";
 import type {KeyValue, Z2MEntity} from "../types/z2m.js";
 import {isFiniteNumber} from "../utils/guards.js";
@@ -29,11 +35,15 @@ type PhysicalStateComparison = "matched" | "inconclusive" | "contradicted";
  * An animated palette that renders as plain colours has no physical effect to report, so an effect
  * stop value in its state reports is expected rather than a sign the user left the effect.
  */
-function isStaticPaletteState(current: LogicalEffectState): boolean {
+function isStaticPaletteState(
+    current: LogicalEffectState,
+    effectDefinitions: Readonly<Record<string, EffectDefinition>>,
+): boolean {
     return (
         current.rendering_strategy === "basic_rgb" &&
+        current.physical_effect === null &&
         current.requested_effect !== null &&
-        isAnimatedEffect(current.requested_effect)
+        hasPaletteCycle(current.requested_effect, effectDefinitions)
     );
 }
 
@@ -41,6 +51,7 @@ function compareReportToExpectedPhysicalState(
     current: LogicalEffectState,
     report: KeyValue,
     isPendingEcho: boolean,
+    effectDefinitions: Readonly<Record<string, EffectDefinition>>,
 ): PhysicalStateComparison {
     const reportedEffect = report[LIGHT_PROPERTY.EFFECT];
     if (typeof reportedEffect === "string" && reportedEffect.length > 0) {
@@ -82,7 +93,9 @@ function compareReportToExpectedPhysicalState(
             // in progress, not the user leaving the effect. Manual control still clears it: /set
             // commands, off, offline, and removal all stop the cycle itself.
             const isAnimatingColor =
-                current.requested_effect !== null && isAnimatedEffect(current.requested_effect);
+                current.rendering_strategy === "basic_rgb" &&
+                current.requested_effect !== null &&
+                hasPaletteCycle(current.requested_effect, effectDefinitions);
             // An incomparable colour space, or a comparable colour still settling inside the echo
             // window, cannot prove the device left our effect; only a comparable colour that differs
             // once the window has passed can.
@@ -115,6 +128,7 @@ export function reconcileStateReport(
     report: KeyValue,
     stateStore: LogicalStateStore,
     now: number = Date.now(),
+    effectDefinitions: Readonly<Record<string, EffectDefinition>> = EFFECT_DEFINITIONS,
 ): ReconciliationResult {
     const current = stateStore.getDeviceState(deviceId);
     const pending = stateStore.getPendingCommand(deviceId);
@@ -153,7 +167,9 @@ export function reconcileStateReport(
 
     if (!current || !current.requested_effect) {
         if (typeof reportedEffect === "string" && !STOP_EFFECT_VALUE_SET.has(reportedEffect.toLowerCase())) {
-            const mapped = isUniversalEffect(reportedEffect) ? reportedEffect : null;
+            const mapped = getEffectDefinition(reportedEffect, effectDefinitions)
+                ? (reportedEffect as UniversalEffectName)
+                : null;
             const updated = stateStore.setExternalEffect(deviceId, mapped, reportedEffect, now);
             return {action: "updated", reason: "external_effect_reported", state: updated};
         }
@@ -172,8 +188,11 @@ export function reconcileStateReport(
     // Case 1: Device reports an explicit physical effect value.
     if (typeof reportedEffect === "string" && reportedEffect.length > 0) {
         if (STOP_EFFECT_VALUE_SET.has(reportedEffect.toLowerCase())) {
-            if (isStaticPaletteState(current)) {
+            if (isStaticPaletteState(current, effectDefinitions)) {
                 return {action: "kept", reason: "static_palette_has_no_physical_effect", state: current};
+            }
+            if (isWithinEchoWindow && current.physical_effect !== null) {
+                return {action: "kept", reason: "transient_stop_effect_report", state: current};
             }
             const cleared = stateStore.clearLogicalEffect(deviceId, null, now);
             return {action: "cleared", reason: "effect_stopped", state: cleared};
@@ -194,7 +213,9 @@ export function reconcileStateReport(
             return {action: "kept", reason: "transient_physical_effect_report", state: current};
         }
 
-        const externalUniversal = isUniversalEffect(reportedEffect) ? reportedEffect : null;
+        const externalUniversal = getEffectDefinition(reportedEffect, effectDefinitions)
+            ? (reportedEffect as UniversalEffectName)
+            : null;
         const updated = stateStore.setExternalEffect(deviceId, externalUniversal, reportedEffect, now);
         return {action: "updated", reason: "different_physical_effect_reported", state: updated};
     }
@@ -210,7 +231,7 @@ export function reconcileStateReport(
         return {action: "kept", reason: "non_light_attribute_report", state: current};
     }
 
-    const comparison = compareReportToExpectedPhysicalState(current, report, isWithinEchoWindow);
+    const comparison = compareReportToExpectedPhysicalState(current, report, isWithinEchoWindow, effectDefinitions);
 
     if (comparison === "matched") {
         const confirmed =

@@ -1,6 +1,11 @@
 import {getUserDeviceOverride} from "../capabilities/overrides.js";
-import {HUE_MANUFACTURERS, LIGHT_STATES, STOP_EFFECT_COMMAND_VALUES} from "../../constants/index.js";
-import {getEffectDefinition, isAnimatedEffect} from "../effects/definitions.js";
+import {
+    EFFECT_SETTING_KEYS,
+    HUE_MANUFACTURERS,
+    LIGHT_STATES,
+    STOP_EFFECT_COMMAND_VALUES,
+} from "../../constants/index.js";
+import {getEffectCyclePalette, getEffectDefinition} from "../effects/definitions.js";
 import type {DeviceCapabilities} from "../../types/capabilities.js";
 import type {UniversalEffectsConfig} from "../../types/config.js";
 import type {
@@ -22,6 +27,7 @@ import {
 
 export interface ResolveEffectOptions {
     readonly config: UniversalEffectsConfig;
+    readonly effectDefinitions?: Readonly<Record<string, EffectDefinition>>;
     readonly preselectedPaletteColor?: NormalizedColor;
     readonly paletteStrategyOverride?: PaletteSelectionStrategy;
     readonly endpointName?: string;
@@ -124,8 +130,8 @@ function tryResolveNative(
     capabilities: DeviceCapabilities,
     options: ResolveEffectOptions,
 ): ResolvedEffectPlan | undefined {
-    // Animated effects are palette cycles: a native effect would replace their colours and timing.
-    if (isAnimatedEffect(effectDef.name)) {
+    // Always-animated effects are palette cycles: a native effect would replace their colours and timing.
+    if (effectDef.paletteCycle?.trigger === "always") {
         return undefined;
     }
 
@@ -170,6 +176,7 @@ function tryResolveNative(
         requestedEffect: effectDef.name,
         renderingStrategy: "native",
         physicalEffect: effectDef.name,
+        usesPaletteCycle: false,
         payload,
         selectedColor,
         selectedBrightness: payload.brightness,
@@ -188,7 +195,7 @@ function tryResolveNativeSubstitution(
     capabilities: DeviceCapabilities,
     options: ResolveEffectOptions,
 ): ResolvedEffectPlan | undefined {
-    if (isAnimatedEffect(effectDef.name)) {
+    if (effectDef.paletteCycle?.trigger === "always") {
         return undefined;
     }
 
@@ -255,6 +262,7 @@ function tryResolveNativeSubstitution(
             requestedEffect: effectDef.name,
             renderingStrategy: "native_substitution",
             physicalEffect: candidate.substitute,
+            usesPaletteCycle: false,
             payload,
             selectedColor,
             selectedBrightness: payload.brightness,
@@ -267,6 +275,51 @@ function tryResolveNativeSubstitution(
         };
     }
 
+    return undefined;
+}
+
+/**
+ * Picks the physical stop-effect value to send to a device. Preserves the requested value when
+ * the device already advertises it; otherwise falls back to the first supported stop value in
+ * `STOP_EFFECT_COMMAND_VALUES` (or `undefined` when the device exposes no stop effect).
+ */
+export function resolveStopEffectCommand(
+    advertisedEffects: readonly string[],
+    requestedEffect?: string,
+): string | undefined {
+    if (requestedEffect !== undefined && advertisedEffects.includes(requestedEffect)) {
+        return requestedEffect;
+    }
+    return STOP_EFFECT_COMMAND_VALUES.find((value) => advertisedEffects.includes(value));
+}
+
+function resolveOverlayEffect(
+    requestedOverlay: string | undefined,
+    capabilities: DeviceCapabilities,
+    config: UniversalEffectsConfig,
+    effectDefinitions?: Readonly<Record<string, EffectDefinition>>,
+): string | undefined {
+    if (requestedOverlay === undefined) {
+        return undefined;
+    }
+    if (
+        capabilities.supportedNativeEffects.includes(requestedOverlay) &&
+        capabilities.colorModifiableEffects.includes(requestedOverlay)
+    ) {
+        return requestedOverlay;
+    }
+    const overlayDef = getEffectDefinition(requestedOverlay, effectDefinitions);
+    if (!overlayDef) {
+        return undefined;
+    }
+    for (const candidate of getPreferredSubstitutions(overlayDef, capabilities, config)) {
+        if (
+            capabilities.supportedNativeEffects.includes(candidate.substitute) &&
+            capabilities.colorModifiableEffects.includes(candidate.substitute)
+        ) {
+            return candidate.substitute;
+        }
+    }
     return undefined;
 }
 
@@ -285,13 +338,26 @@ function tryResolveBasicRgb(
     };
 
     // A palette cycle ends any effect already running (a native effect supplies its own colours and
-    // timing), using the first stop value this device advertises.
-    if (isAnimatedEffect(effectDef.name)) {
-        const stopEffect = STOP_EFFECT_COMMAND_VALUES.find((value) =>
-            capabilities.advertisedEffects.includes(value),
+    // timing) unless the request layers a color-modifiable native overlay (or substitute) onto it.
+    const usesPaletteCycle = effectDef.paletteCycle !== undefined;
+    let overlayEffect: string | undefined;
+    if (usesPaletteCycle) {
+        overlayEffect = resolveOverlayEffect(
+            request.effectOverlay,
+            capabilities,
+            options.config,
+            options.effectDefinitions,
         );
-        if (stopEffect !== undefined) {
-            payload.effect = stopEffect;
+        if (overlayEffect !== undefined) {
+            payload.effect = overlayEffect;
+            if (request.effectOverlaySpeed !== undefined) {
+                payload[EFFECT_SETTING_KEYS.SPEED] = request.effectOverlaySpeed;
+            }
+        } else {
+            const stopEffect = resolveStopEffectCommand(capabilities.advertisedEffects);
+            if (stopEffect !== undefined) {
+                payload.effect = stopEffect;
+            }
         }
     }
 
@@ -308,9 +374,10 @@ function tryResolveBasicRgb(
         payload.color_temp = selectedColorTempMireds;
     } else {
         const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
+        const palette = usesPaletteCycle ? getEffectCyclePalette(effectDef) : effectDef.palette;
         selectedColor =
             options.preselectedPaletteColor ??
-            selectPaletteColor(request.effectColor ?? effectDef.palette, paletteStrategy, options.randomFn);
+            selectPaletteColor(request.effectColor ?? palette, paletteStrategy, options.randomFn);
         payload.color = colorToPayloadValue(selectedColor);
     }
 
@@ -326,12 +393,13 @@ function tryResolveBasicRgb(
         endpointName: options.endpointName,
         requestedEffect: effectDef.name,
         renderingStrategy: "basic_rgb",
-        physicalEffect: null,
+        physicalEffect: overlayEffect ?? null,
+        usesPaletteCycle,
         payload,
         selectedColor,
         selectedBrightness: payload.brightness,
         selectedColorTemperatureMireds: selectedColorTempMireds,
-        deferBrightness: false,
+        deferBrightness: overlayEffect !== undefined && shouldDeferBrightness(capabilities, request),
         userColorTookPrecedence,
         unsupportedUserColor: false,
         appliedOverrides: capabilities.appliedOverrides,
@@ -370,6 +438,7 @@ function tryResolveTunableWhite(
         requestedEffect: effectDef.name,
         renderingStrategy: "tunable_white",
         physicalEffect: null,
+        usesPaletteCycle: false,
         payload,
         selectedColor: undefined,
         selectedBrightness: payload.brightness,
@@ -407,6 +476,7 @@ function tryResolveBrightnessOnly(
         requestedEffect: effectDef.name,
         renderingStrategy: "brightness_only",
         physicalEffect: null,
+        usesPaletteCycle: false,
         payload,
         selectedColor: undefined,
         selectedBrightness: brightness,
@@ -442,6 +512,7 @@ function tryResolveOnOff(
         requestedEffect: effectDef.name,
         renderingStrategy: "on_off",
         physicalEffect: null,
+        usesPaletteCycle: false,
         payload,
         selectedColor: undefined,
         selectedBrightness: undefined,
@@ -530,7 +601,7 @@ export function resolveEffectForDevice(
     capabilities: DeviceCapabilities,
     options: ResolveEffectOptions,
 ): ResolveEffectOutcome {
-    const effectDef = getEffectDefinition(request.effect);
+    const effectDef = getEffectDefinition(request.effect, options.effectDefinitions);
     if (!effectDef) {
         const reason = `Unsupported universal effect '${request.effect}'.`;
         return {ok: false, reason, explanation: {steps: [], reason}};

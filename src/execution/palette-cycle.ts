@@ -1,7 +1,7 @@
 import {EFFECT_CYCLE_TIMING, EFFECT_SPEED_LIMITS, NEUTRAL_WHITE_RGB} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
 import {colorsApproximatelyMatch, rgbTupleToNormalizedColor} from "../core/resolution/color.js";
-import type {AnimatedEffectName, EffectMode, NormalizedColor, RgbTuple} from "../types/effects.js";
+import type {EffectMode, NormalizedColor, RgbTuple, UniversalEffectName} from "../types/effects.js";
 
 /**
  * Applies one palette-cycle step: the colour the bulb should now show and how long it should take to
@@ -19,11 +19,12 @@ export type PaletteCycleIndexPicker = (
     colorsInUse: readonly NormalizedColor[],
     mode: EffectMode,
     randomFn: () => number,
+    globalColorsInUse?: readonly NormalizedColor[],
 ) => number;
 
 export interface PaletteCycleStartOptions {
     readonly deviceId: string;
-    readonly effectName: AnimatedEffectName;
+    readonly effectName: UniversalEffectName;
     readonly palette: readonly RgbTuple[];
     readonly initialColor?: NormalizedColor;
     readonly mode?: EffectMode;
@@ -34,14 +35,25 @@ export interface PaletteCycleStartOptions {
      * it for a cycle that runs alone; the scheduler then counts only the colour it is showing.
      */
     readonly colorsInUse?: () => readonly NormalizedColor[];
+    /**
+     * Every colour currently showing globally across all active cycles, read fresh on each step
+     * to break area-level ties.
+     */
+    readonly globalColorsInUse?: () => readonly NormalizedColor[];
     readonly onTick: PaletteCycleTickHandler;
     readonly randomFn?: () => number;
     readonly nextIndexPicker?: PaletteCycleIndexPicker;
 }
 
+export interface PaletteCycleTimingInfo {
+    readonly dwellSeconds: number;
+    readonly transitionSeconds: number;
+    readonly nextChangeAt: string;
+}
+
 interface ActivePaletteCycle {
     readonly deviceId: string;
-    readonly effectName: AnimatedEffectName;
+    readonly effectName: UniversalEffectName;
     readonly palette: readonly NormalizedColor[];
     readonly mode: EffectMode;
     readonly speedFactor: number;
@@ -50,7 +62,11 @@ interface ActivePaletteCycle {
     readonly randomFn: () => number;
     readonly nextIndexPicker: PaletteCycleIndexPicker;
     readonly colorsInUse?: () => readonly NormalizedColor[];
+    readonly globalColorsInUse?: () => readonly NormalizedColor[];
     currentIndex: number;
+    dwellSeconds: number;
+    transitionSeconds: number;
+    nextChangeAt: string;
     timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -139,10 +155,34 @@ export function pickInitialCycleIndex(
 }
 
 /**
+ * Picks the candidate index with the lowest usage in `areaColorsInUse`. Breaks ties by lowest
+ * usage in `globalColorsInUse`, then randomly among any remaining tied candidates. `candidates`
+ * must not be empty.
+ */
+export function pickLeastUsedIndex(
+    paletteColors: readonly NormalizedColor[],
+    candidates: readonly number[],
+    areaColorsInUse: readonly NormalizedColor[],
+    globalColorsInUse: readonly NormalizedColor[],
+    randomFn: () => number,
+): number {
+    const areaUsage = countPaletteUsage(paletteColors, areaColorsInUse);
+    const leastAreaUsed = Math.min(...candidates.map((index) => areaUsage[index] ?? 0));
+    let tied = candidates.filter((index) => (areaUsage[index] ?? 0) === leastAreaUsed);
+
+    if (tied.length > 1 && globalColorsInUse.length > 0) {
+        const globalUsage = countPaletteUsage(paletteColors, globalColorsInUse);
+        const leastGlobalUsed = Math.min(...tied.map((index) => globalUsage[index] ?? 0));
+        tied = tied.filter((index) => (globalUsage[index] ?? 0) === leastGlobalUsed);
+    }
+
+    return tied[pickIndex(tied.length, randomFn)]!;
+}
+
+/**
  * Picks the next palette index. `sequence` walks the palette in order and wraps around. `random`
- * shows the palette colour the fewest entries in `colorsInUse` are currently showing, so the room
- * spreads across the palette right now rather than following a history; ties are broken randomly,
- * and a colour nobody shows beats one another bulb already has. `colorsInUse` is a snapshot of the
+ * shows the palette colour the fewest entries in `colorsInUse` are currently showing, breaking ties
+ * by lowest usage in `globalColorsInUse` and then randomly. `colorsInUse` is a snapshot of the
  * room that includes this bulb. The colour already showing is never a candidate, because repeating
  * it would be no visible change.
  */
@@ -152,6 +192,7 @@ export function pickNextCycleIndex(
     colorsInUse: readonly NormalizedColor[],
     mode: EffectMode,
     randomFn: () => number = Math.random,
+    globalColorsInUse: readonly NormalizedColor[] = [],
 ): number {
     if (paletteColors.length <= 1) {
         return 0;
@@ -171,10 +212,7 @@ export function pickNextCycleIndex(
         return currentIndex;
     }
 
-    const usage = countPaletteUsage(paletteColors, colorsInUse);
-    const leastUsed = Math.min(...candidates.map((index) => usage[index] ?? 0));
-    const balanced = candidates.filter((index) => (usage[index] ?? 0) === leastUsed);
-    return balanced[pickIndex(balanced.length, randomFn)]!;
+    return pickLeastUsedIndex(paletteColors, candidates, colorsInUse, globalColorsInUse, randomFn);
 }
 
 /**
@@ -202,6 +240,18 @@ export class PaletteCycleScheduler {
         return [...this.cycles.keys()];
     }
 
+    public getTiming(deviceId: string): PaletteCycleTimingInfo | undefined {
+        const cycle = this.cycles.get(deviceId);
+        if (!cycle) {
+            return undefined;
+        }
+        return {
+            dwellSeconds: cycle.dwellSeconds,
+            transitionSeconds: cycle.transitionSeconds,
+            nextChangeAt: cycle.nextChangeAt,
+        };
+    }
+
     /**
      * Starts (or restarts) a device's cycle. The first colour is the one already commanded by the
      * request, so the bulb is not sent a redundant command before its first step.
@@ -213,18 +263,29 @@ export class PaletteCycleScheduler {
         const paletteColors = normalizeCyclePalette(options.palette);
         const initialIndex = pickInitialCycleIndex(paletteColors, options.initialColor, randomFn);
 
+        const speedFactor = resolveCycleSpeedFactor(options.speed);
+        const defaultTransitionSeconds = Math.round(
+            (EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS + EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS) /
+                2 /
+                speedFactor,
+        );
+
         const cycle: ActivePaletteCycle = {
             deviceId: options.deviceId,
             effectName: options.effectName,
             palette: paletteColors,
             mode: options.mode ?? "random",
-            speedFactor: resolveCycleSpeedFactor(options.speed),
+            speedFactor,
             minuteDwellMs: resolveMinuteDwellMs(options.speed),
             onTick: options.onTick,
             randomFn,
             nextIndexPicker: options.nextIndexPicker ?? pickNextCycleIndex,
             colorsInUse: options.colorsInUse,
+            globalColorsInUse: options.globalColorsInUse,
             currentIndex: initialIndex,
+            dwellSeconds: 0,
+            transitionSeconds: defaultTransitionSeconds,
+            nextChangeAt: "",
         };
         this.cycles.set(options.deviceId, cycle);
         this.arm(cycle);
@@ -260,6 +321,8 @@ export class PaletteCycleScheduler {
                     cycle.randomFn,
                 ) / cycle.speedFactor,
             );
+        cycle.dwellSeconds = Math.round(dwellMs / 1000);
+        cycle.nextChangeAt = new Date(Date.now() + dwellMs).toISOString();
         const timer = setTimeout(() => {
             void this.advance(cycle);
         }, dwellMs);
@@ -280,12 +343,14 @@ export class PaletteCycleScheduler {
         // another member just moved to is already reflected, and a cycle running alone counts only
         // the colour it is showing.
         const colorsInUse = [...(cycle.colorsInUse?.() ?? []), cycle.palette[cycle.currentIndex]!];
+        const globalColorsInUse = cycle.globalColorsInUse?.() ?? [];
         const nextIndex = cycle.nextIndexPicker(
             cycle.palette,
             cycle.currentIndex,
             colorsInUse,
             cycle.mode,
             cycle.randomFn,
+            globalColorsInUse,
         );
         const color = cycle.palette[nextIndex]!;
         const transitionSeconds = Math.round(
@@ -295,6 +360,7 @@ export class PaletteCycleScheduler {
                 cycle.randomFn,
             ) / cycle.speedFactor,
         );
+        cycle.transitionSeconds = transitionSeconds;
 
         let applied = true;
         try {

@@ -25,10 +25,14 @@ export {
     parseFirmwareVersion,
 } from "./capabilities/version.js";
 
+export {EFFECT_CATALOG} from "./effects/catalog.js";
 export {
+    buildEffectDefinition,
     EFFECT_DEFINITIONS,
+    getEffectCyclePalette,
     getEffectDefinition,
     getUniversalEffectsList,
+    hasPaletteCycle,
     isAnimatedEffect,
     isUniversalEffect,
 } from "./effects/definitions.js";
@@ -53,10 +57,11 @@ export {
     extractUserBrightness,
     extractUserColor,
     extractUserColorTempMireds,
+    findMatchingPaletteColor,
     kelvinToMireds,
     parseEffectRequest,
     percentToBrightness,
     rgbTupleToNormalizedColor,
     selectPaletteColor,
 } from "./resolution/color.js";
-export {resolveEffectForDevice} from "./resolution/resolver.js";
+export {resolveEffectForDevice, resolveStopEffectCommand} from "./resolution/resolver.js";

@@ -10,7 +10,9 @@ import {
     GROUP_EFFECT_MODE_SET,
     GROUP_MODE_REQUEST_KEY,
     LIGHT_PROPERTY,
+    LIGHT_STATES,
     NEUTRAL_WHITE_RGB,
+    PALETTE_MATCH_TOLERANCES,
     STATE_TOLERANCES,
     ZIGBEE_LIMITS,
 } from "../../constants/index.js";
@@ -46,6 +48,9 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     EFFECT_SETTING_KEYS.COLOR,
     EFFECT_SETTING_KEYS.SPEED,
     EFFECT_SETTING_KEYS.MODE,
+    EFFECT_SETTING_KEYS.SYNC_ID,
+    EFFECT_SETTING_KEYS.OVERLAY,
+    EFFECT_SETTING_KEYS.OVERLAY_SPEED,
     GROUP_MODE_REQUEST_KEY,
 ]);
 
@@ -240,6 +245,9 @@ interface ParsedEffectSettings {
     readonly color?: readonly RgbTuple[];
     readonly speed?: number;
     readonly mode?: EffectMode;
+    readonly syncId?: string;
+    readonly overlay?: string;
+    readonly overlaySpeed?: number;
     readonly groupMode?: GroupEffectMode;
     readonly error?: string;
 }
@@ -340,6 +348,41 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
         mode = rawMode;
     }
 
+    let syncId: string | undefined;
+    const rawSyncId = payload[EFFECT_SETTING_KEYS.SYNC_ID];
+    if (rawSyncId !== undefined) {
+        if (typeof rawSyncId !== "string" || rawSyncId.trim().length === 0) {
+            return {
+                error: `'${EFFECT_SETTING_KEYS.SYNC_ID}' must be a non-empty string.`,
+            };
+        }
+        syncId = rawSyncId.trim();
+    }
+
+    let overlay: string | undefined;
+    const rawOverlay = payload[EFFECT_SETTING_KEYS.OVERLAY];
+    if (rawOverlay !== undefined) {
+        if (typeof rawOverlay !== "string" || rawOverlay.trim().length === 0) {
+            return {
+                error: `'${EFFECT_SETTING_KEYS.OVERLAY}' must be a non-empty string.`,
+            };
+        }
+        overlay = rawOverlay.trim();
+    }
+
+    let overlaySpeed: number | undefined;
+    const rawOverlaySpeed = payload[EFFECT_SETTING_KEYS.OVERLAY_SPEED];
+    if (rawOverlaySpeed !== undefined) {
+        if (!isFiniteNumber(rawOverlaySpeed)) {
+            return {
+                error:
+                    `'${EFFECT_SETTING_KEYS.OVERLAY_SPEED}' must be a number between ` +
+                    `${EFFECT_SPEED_LIMITS.MIN} and ${EFFECT_SPEED_LIMITS.MAX}.`,
+            };
+        }
+        overlaySpeed = clamp(rawOverlaySpeed, EFFECT_SPEED_LIMITS.MIN, EFFECT_SPEED_LIMITS.MAX);
+    }
+
     let groupMode: GroupEffectMode | undefined;
     const rawGroupMode = payload[GROUP_MODE_REQUEST_KEY];
     if (rawGroupMode !== undefined) {
@@ -351,7 +394,7 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
         groupMode = rawGroupMode;
     }
 
-    return {color, speed, mode, groupMode};
+    return {color, speed, mode, syncId, overlay, overlaySpeed, groupMode};
 }
 
 /**
@@ -383,6 +426,9 @@ export function parseEffectRequest(payload: KeyValue): EffectRequestParameters |
         effectColor: effectSettings.color,
         effectSpeed: effectSettings.speed,
         effectMode: effectSettings.mode,
+        effectSyncId: effectSettings.syncId,
+        effectOverlay: effectSettings.overlay,
+        effectOverlaySpeed: effectSettings.overlaySpeed,
         groupMode: effectSettings.groupMode,
         effectSettingsError: effectSettings.error,
         restart: payload[LIGHT_PROPERTY.RESTART] === true,
@@ -425,4 +471,195 @@ export function colorToPayloadValue(color: NormalizedColor): NonNullable<Physica
         case "hex":
             return {hex: color.value.hex};
     }
+}
+
+function normalizedColorToRgbTuple(color: NormalizedColor): RgbTuple | undefined {
+    if (color.format === "rgb") {
+        return [color.value.r, color.value.g, color.value.b];
+    }
+    if (color.format === "hex") {
+        const hex = color.value.hex.replace(/^#/, "");
+        return [
+            Number.parseInt(hex.slice(0, 2), 16),
+            Number.parseInt(hex.slice(2, 4), 16),
+            Number.parseInt(hex.slice(4, 6), 16),
+        ];
+    }
+    return undefined;
+}
+
+function rgbToHs(r: number, g: number, b: number): {readonly hue: number; readonly saturation: number} {
+    const rn = clamp(r / ZIGBEE_LIMITS.MAX_RGB_CHANNEL, 0, 1);
+    const gn = clamp(g / ZIGBEE_LIMITS.MAX_RGB_CHANNEL, 0, 1);
+    const bn = clamp(b / ZIGBEE_LIMITS.MAX_RGB_CHANNEL, 0, 1);
+    const max = Math.max(rn, gn, bn);
+    const min = Math.min(rn, gn, bn);
+    const delta = max - min;
+
+    const saturation = max === 0 ? 0 : (delta / max) * ZIGBEE_LIMITS.MAX_SATURATION;
+    let hue = 0;
+    if (delta > 0) {
+        if (max === rn) {
+            hue = 60 * (((gn - bn) / delta) % 6);
+        } else if (max === gn) {
+            hue = 60 * ((bn - rn) / delta + 2);
+        } else {
+            hue = 60 * ((rn - gn) / delta + 4);
+        }
+        if (hue < 0) {
+            hue += ZIGBEE_LIMITS.MAX_HUE;
+        }
+    }
+    return {hue, saturation};
+}
+
+function linearizeSrgbChannel(channel255: number): number {
+    const normalized = clamp(channel255 / ZIGBEE_LIMITS.MAX_RGB_CHANNEL, 0, 1);
+    return normalized > 0.04045 ? Math.pow((normalized + 0.055) / 1.055, 2.4) : normalized / 12.92;
+}
+
+function rgbToXy(r: number, g: number, b: number): {readonly x: number; readonly y: number} {
+    const rl = linearizeSrgbChannel(r);
+    const gl = linearizeSrgbChannel(g);
+    const bl = linearizeSrgbChannel(b);
+    const xTotal = rl * 0.4124564 + gl * 0.3575761 + bl * 0.1804375;
+    const yTotal = rl * 0.2126729 + gl * 0.7151522 + bl * 0.0721750;
+    const zTotal = rl * 0.0193339 + gl * 0.1191920 + bl * 0.9503041;
+    const sum = xTotal + yTotal + zTotal;
+    if (sum <= 0) {
+        return {x: 0.3127, y: 0.3290};
+    }
+    return {x: xTotal / sum, y: yTotal / sum};
+}
+
+function matchPaletteColorByHs(
+    palette: readonly NormalizedColor[],
+    hue: number,
+    saturation: number,
+): NormalizedColor | undefined {
+    let bestMatch: NormalizedColor | undefined;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const candidate of palette) {
+        const candidateHs =
+            candidate.format === "hs"
+                ? candidate.value
+                : (() => {
+                      const tuple = normalizedColorToRgbTuple(candidate);
+                      return tuple ? rgbToHs(tuple[0], tuple[1], tuple[2]) : undefined;
+                  })();
+        if (!candidateHs) {
+            continue;
+        }
+        const satDelta = Math.abs(candidateHs.saturation - saturation);
+        if (satDelta > PALETTE_MATCH_TOLERANCES.SATURATION_DELTA) {
+            continue;
+        }
+        if (candidateHs.saturation <= PALETTE_MATCH_TOLERANCES.SATURATION_DELTA) {
+            if (satDelta < bestScore) {
+                bestScore = satDelta;
+                bestMatch = candidate;
+            }
+            continue;
+        }
+        const rawHueDelta = Math.abs(candidateHs.hue - hue);
+        const hueDelta = Math.min(rawHueDelta, ZIGBEE_LIMITS.MAX_HUE - rawHueDelta);
+        if (hueDelta <= PALETTE_MATCH_TOLERANCES.HUE_DELTA) {
+            const score = hueDelta + satDelta;
+            if (score < bestScore) {
+                bestScore = score;
+                bestMatch = candidate;
+            }
+        }
+    }
+
+    return bestMatch;
+}
+
+function matchPaletteColorByXy(
+    palette: readonly NormalizedColor[],
+    x: number,
+    y: number,
+): NormalizedColor | undefined {
+    let bestMatch: NormalizedColor | undefined;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const candidate of palette) {
+        const candidateXy =
+            candidate.format === "xy"
+                ? candidate.value
+                : (() => {
+                      const tuple = normalizedColorToRgbTuple(candidate);
+                      return tuple ? rgbToXy(tuple[0], tuple[1], tuple[2]) : undefined;
+                  })();
+        if (!candidateXy) {
+            continue;
+        }
+        const dx = Math.abs(candidateXy.x - x);
+        const dy = Math.abs(candidateXy.y - y);
+        if (dx <= PALETTE_MATCH_TOLERANCES.XY_DELTA && dy <= PALETTE_MATCH_TOLERANCES.XY_DELTA) {
+            const score = dx + dy;
+            if (score < bestScore) {
+                bestScore = score;
+                bestMatch = candidate;
+            }
+        }
+    }
+
+    return bestMatch;
+}
+
+/**
+ * Checks whether a bulb's current physical state (or prior active cycle color) already matches one
+ * of the animated palette's entries so re-applying an effect preserves the color the bulb shows.
+ */
+export function findMatchingPaletteColor(
+    palette: readonly NormalizedColor[],
+    physicalState: KeyValue | undefined,
+    priorCycleColor?: NormalizedColor,
+): NormalizedColor | undefined {
+    if (palette.length === 0 || physicalState?.[LIGHT_PROPERTY.STATE] === LIGHT_STATES.OFF) {
+        return undefined;
+    }
+
+    if (priorCycleColor !== undefined) {
+        const priorMatch = palette.find((candidate) => colorsApproximatelyMatch(candidate, priorCycleColor));
+        if (priorMatch !== undefined) {
+            return priorMatch;
+        }
+    }
+
+    if (!physicalState || physicalState.color_mode === LIGHT_PROPERTY.COLOR_TEMP) {
+        return undefined;
+    }
+
+    const rawColor = physicalState[LIGHT_PROPERTY.COLOR];
+    if (!isRecord(rawColor)) {
+        return undefined;
+    }
+
+    if (isFiniteNumber(rawColor.r) && isFiniteNumber(rawColor.g) && isFiniteNumber(rawColor.b)) {
+        const reported = rgbTupleToNormalizedColor([rawColor.r, rawColor.g, rawColor.b]);
+        return palette.find((candidate) => colorsApproximatelyMatch(candidate, reported));
+    }
+
+    const hueVal = isFiniteNumber(rawColor.hue)
+        ? rawColor.hue
+        : isFiniteNumber(rawColor.h)
+          ? rawColor.h
+          : undefined;
+    const satVal = isFiniteNumber(rawColor.saturation)
+        ? rawColor.saturation
+        : isFiniteNumber(rawColor.s)
+          ? rawColor.s
+          : undefined;
+    if (hueVal !== undefined && satVal !== undefined) {
+        return matchPaletteColorByHs(palette, hueVal, satVal);
+    }
+
+    if (isFiniteNumber(rawColor.x) && isFiniteNumber(rawColor.y)) {
+        return matchPaletteColorByXy(palette, rawColor.x, rawColor.y);
+    }
+
+    return undefined;
 }
