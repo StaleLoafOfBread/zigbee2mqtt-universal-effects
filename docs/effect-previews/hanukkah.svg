@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48" viewBox="0 0 180 48" role="img" aria-label="hanukkah effect animation preview">
+<style>
+.anim { transform-box: fill-box; transform-origin: center; }
+@keyframes base-color {
+  0%, 36% { fill: #0038b8; }
+  50%, 86% { fill: #3aa0ff; }
+  100% { fill: #0038b8; }
+}
+.orb-fill { animation: base-color 5.2s ease-in-out infinite; }
+@keyframes glisten-sheen {
+  0%, 100% { transform: scale(0.72); opacity: 0.08; }
+  45% { transform: scale(1.16); opacity: 0.72; }
+  70% { transform: scale(0.94); opacity: 0.25; }
+}
+@keyframes glisten-ring {
+  0%, 100% { transform: scale(0.88); opacity: 0.12; }
+  50% { transform: scale(1.14); opacity: 0.55; }
+}
+.glisten-sheen { fill: #a6b9e6; animation: glisten-sheen 3.4s ease-in-out infinite; }
+.glisten-ring { fill: none; stroke: #ffffff; stroke-width: 1.25; animation: glisten-ring 3.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .anim { animation: none !important; } }
+</style>
+<rect x="0.5" y="0.5" width="179" height="47" rx="10" fill="#12141c" stroke="rgba(255,255,255,0.12)"/>
+<g>
+  <circle class="anim orb-fill" cx="38" cy="24" r="20" fill="#0038b8" fill-opacity="0.16"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="15" fill="#0038b8" fill-opacity="0.3"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="11" fill="#0038b8" fill-opacity="0.96"/>
+  <circle cx="34.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+  <circle class="anim glisten-ring" cx="38" cy="24" r="13.5"/><circle class="anim glisten-sheen" cx="38" cy="24" r="7.5"/>
+</g>
+<g>
+  <circle class="anim orb-fill" cx="90" cy="24" r="20" fill="#0038b8" fill-opacity="0.16" style="animation-delay:-1.73s"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="15" fill="#0038b8" fill-opacity="0.3" style="animation-delay:-1.73s"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="11" fill="#0038b8" fill-opacity="0.96" style="animation-delay:-1.73s"/>
+  <circle cx="86.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+  <circle class="anim glisten-ring" cx="90" cy="24" r="13.5" style="animation-delay:-0.95s"/><circle class="anim glisten-sheen" cx="90" cy="24" r="7.5" style="animation-delay:-0.95s"/>
+</g>
+<g>
+  <circle class="anim orb-fill" cx="142" cy="24" r="20" fill="#0038b8" fill-opacity="0.16" style="animation-delay:-3.46s"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="15" fill="#0038b8" fill-opacity="0.3" style="animation-delay:-3.46s"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="11" fill="#0038b8" fill-opacity="0.96" style="animation-delay:-3.46s"/>
+  <circle cx="138.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+  <circle class="anim glisten-ring" cx="142" cy="24" r="13.5" style="animation-delay:-1.9s"/><circle class="anim glisten-sheen" cx="142" cy="24" r="7.5" style="animation-delay:-1.9s"/>
+</g>
+</svg>

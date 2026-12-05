@@ -22,6 +22,7 @@
     "build:bundle": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node20 --outfile=dist/universal-light-effects.mjs",
     "typecheck": "tsc --noEmit",
     "docs:effects": "npm run build && node scripts/generate-effects-doc.mjs",
+    "docs:showcase": "npm run build && node scripts/generate-effects-showcase.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

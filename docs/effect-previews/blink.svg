@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48" viewBox="0 0 180 48" role="img" aria-label="blink effect animation preview">
+<style>
+.anim { transform-box: fill-box; transform-origin: center; }
+@keyframes base-color { 0%, 100% { fill: #ffffff; } }
+@keyframes base-motion {
+  0%, 36%, 56%, 100% { transform: scale(1); opacity: 0.95; }
+  43%, 49% { transform: scale(0.76); opacity: 0.12; }
+}
+.orb-fill { animation: base-color 2.4s linear infinite; }
+.orb-body { animation: base-motion 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .anim { animation: none !important; } }
+</style>
+<rect x="0.5" y="0.5" width="179" height="47" rx="10" fill="#12141c" stroke="rgba(255,255,255,0.12)"/>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="38" cy="24" r="20" fill="#ffffff" fill-opacity="0.16"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="15" fill="#ffffff" fill-opacity="0.3"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="11" fill="#ffffff" fill-opacity="0.96"/>
+  <circle cx="34.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="90" cy="24" r="20" fill="#ffffff" fill-opacity="0.16"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="15" fill="#ffffff" fill-opacity="0.3"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="11" fill="#ffffff" fill-opacity="0.96"/>
+  <circle cx="86.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="142" cy="24" r="20" fill="#ffffff" fill-opacity="0.16"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="15" fill="#ffffff" fill-opacity="0.3"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="11" fill="#ffffff" fill-opacity="0.96"/>
+  <circle cx="138.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+</svg>

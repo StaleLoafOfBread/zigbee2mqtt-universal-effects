@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48" viewBox="0 0 180 48" role="img" aria-label="okay effect animation preview">
+<style>
+.anim { transform-box: fill-box; transform-origin: center; }
+@keyframes base-color { 0%, 100% { fill: #2dff4b; } }
+@keyframes base-motion {
+  0%, 100% { transform: scale(0.92); opacity: 0.55; }
+  18% { transform: scale(1.12); opacity: 1; }
+  34% { transform: scale(0.90); opacity: 0.45; }
+  50% { transform: scale(1.10); opacity: 1; }
+  72% { transform: scale(0.94); opacity: 0.58; }
+}
+.orb-fill { animation: base-color 2.6s linear infinite; }
+.orb-body { animation: base-motion 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .anim { animation: none !important; } }
+</style>
+<rect x="0.5" y="0.5" width="179" height="47" rx="10" fill="#12141c" stroke="rgba(255,255,255,0.12)"/>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="38" cy="24" r="20" fill="#2dff4b" fill-opacity="0.136"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="15" fill="#2dff4b" fill-opacity="0.255"/>
+  <circle class="anim orb-fill" cx="38" cy="24" r="11" fill="#2dff4b" fill-opacity="0.816"/>
+  <circle cx="34.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="90" cy="24" r="20" fill="#2dff4b" fill-opacity="0.136"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="15" fill="#2dff4b" fill-opacity="0.255"/>
+  <circle class="anim orb-fill" cx="90" cy="24" r="11" fill="#2dff4b" fill-opacity="0.816"/>
+  <circle cx="86.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+<g class="anim orb-body">
+  <circle class="anim orb-fill" cx="142" cy="24" r="20" fill="#2dff4b" fill-opacity="0.136"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="15" fill="#2dff4b" fill-opacity="0.255"/>
+  <circle class="anim orb-fill" cx="142" cy="24" r="11" fill="#2dff4b" fill-opacity="0.816"/>
+  <circle cx="138.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
+</g>
+</svg>
