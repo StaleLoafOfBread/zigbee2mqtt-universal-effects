@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48" viewBox="0 0 180 48" role="img" aria-label="sparkle effect animation preview">
+<svg xmlns="http://www.w3.org/2000/svg" width="252" height="48" viewBox="0 0 252 48" role="img" aria-label="sparkle effect animation preview">
 <style>
 .anim { transform-box: fill-box; transform-origin: center; }
 @keyframes base-color {
@@ -21,26 +21,47 @@
 .sparkle-glint { fill: #ffffff; animation: sparkle-twinkle 2.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .anim { animation: none !important; } }
 </style>
-<rect x="0.5" y="0.5" width="179" height="47" rx="10" fill="#12141c" stroke="rgba(255,255,255,0.12)"/>
+<rect x="0.5" y="0.5" width="251" height="47" rx="10" fill="#12141c" stroke="rgba(255,255,255,0.12)"/>
 <g class="anim orb-body">
-  <circle class="anim orb-fill" cx="38" cy="24" r="20" fill="#ffe6b4" fill-opacity="0.136"/>
-  <circle class="anim orb-fill" cx="38" cy="24" r="15" fill="#ffe6b4" fill-opacity="0.255"/>
-  <circle class="anim orb-fill" cx="38" cy="24" r="11" fill="#ffe6b4" fill-opacity="0.816"/>
-  <circle cx="34.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
-  <path class="anim sparkle-glint" d="M 30 11.8 L 31.46 15.54 L 35.2 17 L 31.46 18.46 L 30 22.2 L 28.54 18.46 L 24.8 17 L 28.54 15.54 Z" style="animation-delay:0s"/><path class="anim sparkle-glint" d="M 46 25.6 L 47.23 28.77 L 50.4 30 L 47.23 31.23 L 46 34.4 L 44.77 31.23 L 41.6 30 L 44.77 28.77 Z" style="animation-delay:-1.29s"/>
+  <circle class="anim orb-fill" cx="26" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136"/>
+  <circle class="anim orb-fill" cx="26" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255"/>
+  <circle class="anim orb-fill" cx="26" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816"/>
+  <circle cx="23.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 19 13.6 L 20.23 16.77 L 23.4 18 L 20.23 19.23 L 19 22.4 L 17.77 19.23 L 14.6 18 L 17.77 16.77 Z" style="animation-delay:0s"/><path class="anim sparkle-glint" d="M 33 25.7 L 34.06 28.44 L 36.8 29.5 L 34.06 30.56 L 33 33.3 L 31.94 30.56 L 29.2 29.5 L 31.94 28.44 Z" style="animation-delay:-1.29s"/>
 </g>
 <g class="anim orb-body" style="animation-delay:-1.6s">
-  <circle class="anim orb-fill" cx="90" cy="24" r="20" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-1.6s"/>
-  <circle class="anim orb-fill" cx="90" cy="24" r="15" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-1.6s"/>
-  <circle class="anim orb-fill" cx="90" cy="24" r="11" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-1.6s"/>
-  <circle cx="86.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
-  <path class="anim sparkle-glint" d="M 82 11.8 L 83.46 15.54 L 87.2 17 L 83.46 18.46 L 82 22.2 L 80.54 18.46 L 76.8 17 L 80.54 15.54 Z" style="animation-delay:-0.7s"/><path class="anim sparkle-glint" d="M 98 25.6 L 99.23 28.77 L 102.4 30 L 99.23 31.23 L 98 34.4 L 96.77 31.23 L 93.6 30 L 96.77 28.77 Z" style="animation-delay:-1.99s"/>
+  <circle class="anim orb-fill" cx="66" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-1.6s"/>
+  <circle class="anim orb-fill" cx="66" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-1.6s"/>
+  <circle class="anim orb-fill" cx="66" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-1.6s"/>
+  <circle cx="63.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 59 13.6 L 60.23 16.77 L 63.4 18 L 60.23 19.23 L 59 22.4 L 57.77 19.23 L 54.6 18 L 57.77 16.77 Z" style="animation-delay:-0.7s"/><path class="anim sparkle-glint" d="M 73 25.7 L 74.06 28.44 L 76.8 29.5 L 74.06 30.56 L 73 33.3 L 71.94 30.56 L 69.2 29.5 L 71.94 28.44 Z" style="animation-delay:-1.99s"/>
 </g>
 <g class="anim orb-body" style="animation-delay:-3.2s">
-  <circle class="anim orb-fill" cx="142" cy="24" r="20" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-3.2s"/>
-  <circle class="anim orb-fill" cx="142" cy="24" r="15" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-3.2s"/>
-  <circle class="anim orb-fill" cx="142" cy="24" r="11" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-3.2s"/>
-  <circle cx="138.8" cy="20.8" r="3.2" fill="#ffffff" fill-opacity="0.28"/>
-  <path class="anim sparkle-glint" d="M 134 11.8 L 135.46 15.54 L 139.2 17 L 135.46 18.46 L 134 22.2 L 132.54 18.46 L 128.8 17 L 132.54 15.54 Z" style="animation-delay:-1.4s"/><path class="anim sparkle-glint" d="M 150 25.6 L 151.23 28.77 L 154.4 30 L 151.23 31.23 L 150 34.4 L 148.77 31.23 L 145.6 30 L 148.77 28.77 Z" style="animation-delay:-2.69s"/>
+  <circle class="anim orb-fill" cx="106" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-3.2s"/>
+  <circle class="anim orb-fill" cx="106" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-3.2s"/>
+  <circle class="anim orb-fill" cx="106" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-3.2s"/>
+  <circle cx="103.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 99 13.6 L 100.23 16.77 L 103.4 18 L 100.23 19.23 L 99 22.4 L 97.77 19.23 L 94.6 18 L 97.77 16.77 Z" style="animation-delay:-1.4s"/><path class="anim sparkle-glint" d="M 113 25.7 L 114.06 28.44 L 116.8 29.5 L 114.06 30.56 L 113 33.3 L 111.94 30.56 L 109.2 29.5 L 111.94 28.44 Z" style="animation-delay:-2.69s"/>
+</g>
+<g class="anim orb-body" style="animation-delay:-4.8s">
+  <circle class="anim orb-fill" cx="146" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-4.8s"/>
+  <circle class="anim orb-fill" cx="146" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-4.8s"/>
+  <circle class="anim orb-fill" cx="146" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-4.8s"/>
+  <circle cx="143.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 139 13.6 L 140.23 16.77 L 143.4 18 L 140.23 19.23 L 139 22.4 L 137.77 19.23 L 134.6 18 L 137.77 16.77 Z" style="animation-delay:-2.1s"/><path class="anim sparkle-glint" d="M 153 25.7 L 154.06 28.44 L 156.8 29.5 L 154.06 30.56 L 153 33.3 L 151.94 30.56 L 149.2 29.5 L 151.94 28.44 Z" style="animation-delay:-3.39s"/>
+</g>
+<g class="anim orb-body" style="animation-delay:-6.4s">
+  <circle class="anim orb-fill" cx="186" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-6.4s"/>
+  <circle class="anim orb-fill" cx="186" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-6.4s"/>
+  <circle class="anim orb-fill" cx="186" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-6.4s"/>
+  <circle cx="183.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 179 13.6 L 180.23 16.77 L 183.4 18 L 180.23 19.23 L 179 22.4 L 177.77 19.23 L 174.6 18 L 177.77 16.77 Z" style="animation-delay:-2.8s"/><path class="anim sparkle-glint" d="M 193 25.7 L 194.06 28.44 L 196.8 29.5 L 194.06 30.56 L 193 33.3 L 191.94 30.56 L 189.2 29.5 L 191.94 28.44 Z" style="animation-delay:-4.09s"/>
+</g>
+<g class="anim orb-body" style="animation-delay:-8s">
+  <circle class="anim orb-fill" cx="226" cy="24" r="17.5" fill="#ffe6b4" fill-opacity="0.136" style="animation-delay:-8s"/>
+  <circle class="anim orb-fill" cx="226" cy="24" r="13" fill="#ffe6b4" fill-opacity="0.255" style="animation-delay:-8s"/>
+  <circle class="anim orb-fill" cx="226" cy="24" r="9.5" fill="#ffe6b4" fill-opacity="0.816" style="animation-delay:-8s"/>
+  <circle cx="223.2" cy="21.2" r="2.8" fill="#ffffff" fill-opacity="0.28"/>
+  <path class="anim sparkle-glint" d="M 219 13.6 L 220.23 16.77 L 223.4 18 L 220.23 19.23 L 219 22.4 L 217.77 19.23 L 214.6 18 L 217.77 16.77 Z" style="animation-delay:-3.5s"/><path class="anim sparkle-glint" d="M 233 25.7 L 234.06 28.44 L 236.8 29.5 L 234.06 30.56 L 233 33.3 L 231.94 30.56 L 229.2 29.5 L 231.94 28.44 Z" style="animation-delay:-4.79s"/>
 </g>
 </svg>

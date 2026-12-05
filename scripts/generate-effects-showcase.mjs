@@ -34,22 +34,27 @@ const BUNDLE_EXPORTS = [
 ];
 
 /** Preview card geometry and colour palette constants. */
-const PREVIEW_WIDTH_PX = 180;
+const ORB_COUNT = 6;
+const ORB_SPACING_PX = 40;
+const PREVIEW_PADDING_X_PX = 26;
+const PREVIEW_WIDTH_PX = PREVIEW_PADDING_X_PX * 2 + (ORB_COUNT - 1) * ORB_SPACING_PX;
 const PREVIEW_HEIGHT_PX = 48;
 const CARD_RADIUS_PX = 10;
 const CARD_STROKE_INSET_PX = 0.5;
 const CARD_BACKGROUND_COLOR = "#12141c";
 const CARD_BORDER_COLOR = "rgba(255,255,255,0.12)";
 
-const ORB_COUNT = 3;
-const ORB_X_POSITIONS = [38, 90, 142];
+const ORB_X_POSITIONS = Array.from(
+    {length: ORB_COUNT},
+    (_, index) => PREVIEW_PADDING_X_PX + index * ORB_SPACING_PX,
+);
 const ORB_CENTER_Y_PX = 24;
-const ORB_RADIUS_PX = 11;
-const HALO_MID_RADIUS_PX = 15;
-const HALO_OUTER_RADIUS_PX = 20;
-const SPECULAR_OFFSET_X_PX = -3.2;
-const SPECULAR_OFFSET_Y_PX = -3.2;
-const SPECULAR_RADIUS_PX = 3.2;
+const ORB_RADIUS_PX = 9.5;
+const HALO_MID_RADIUS_PX = 13;
+const HALO_OUTER_RADIUS_PX = 17.5;
+const SPECULAR_OFFSET_X_PX = -2.8;
+const SPECULAR_OFFSET_Y_PX = -2.8;
+const SPECULAR_RADIUS_PX = 2.8;
 const SPECULAR_OPACITY = 0.28;
 
 const HALO_OUTER_BASE_OPACITY = 0.16;
@@ -108,16 +113,16 @@ const OKAY_STAGGER_SECONDS = 0;
 const GLISTEN_DURATION_SECONDS = 3.4;
 const GLISTEN_STAGGER_SECONDS = 0.95;
 const GLISTEN_TINT_WHITE_RATIO = 0.65;
-const GLISTEN_SHEEN_INNER_RADIUS_PX = 7.5;
-const GLISTEN_SHEEN_RING_RADIUS_PX = 13.5;
+const GLISTEN_SHEEN_INNER_RADIUS_PX = 6.5;
+const GLISTEN_SHEEN_RING_RADIUS_PX = 12;
 
 const SPARKLE_DURATION_SECONDS = 2.6;
 const SPARKLE_ORB_STAGGER_SECONDS = 0.7;
 const SPARKLE_GLINT_OFFSET_SECONDS = 0.2;
 const SPARKLE_STAR_INNER_RATIO = 0.28;
 const SPARKLE_OFFSETS = [
-    {dx: -8, dy: -7, size: 5.2, delayRatio: 0.0},
-    {dx: 8, dy: 6, size: 4.4, delayRatio: 0.42},
+    {dx: -7, dy: -6, size: 4.4, delayRatio: 0.0},
+    {dx: 7, dy: 5.5, size: 3.8, delayRatio: 0.42},
 ];
 
 /**
