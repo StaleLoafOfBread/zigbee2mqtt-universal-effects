@@ -138,6 +138,15 @@ export const GROUP_EFFECT_MODES = ["group_common", "group_best", "individual_dis
 export const GROUP_EFFECT_MODE_SET: ReadonlySet<string> = new Set(GROUP_EFFECT_MODES);
 
 /**
+ * Which source wins when an effect has both a native version and an internal copy
+ * (`paletteCycle.trigger: "fallback"`):
+ * - `native_first`: native, translated native (substitution), then the internal copy.
+ * - `internal_first`: the internal copy, then native, then translated native.
+ */
+export const EFFECT_SOURCE_PRIORITIES = ["native_first", "internal_first"] as const;
+export const EFFECT_SOURCE_PRIORITY_SET: ReadonlySet<string> = new Set(EFFECT_SOURCE_PRIORITIES);
+
+/**
  * Key prefix for a palette cycle that commands a whole group at once, keeping those schedules
  * distinct from the per-device cycles keyed by IEEE address.
  */

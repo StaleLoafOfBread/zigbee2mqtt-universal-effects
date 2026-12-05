@@ -411,4 +411,50 @@ describe("Fallback Palette Cycle Resolution", () => {
         expect(res.plan.usesPaletteCycle).toBe(true);
         expect(res.plan.payload.color).toEqual({r: 255, g: 210, b: 100});
     });
+
+    it("prefers the internal copy over native and translated native when effect_source_priority is internal_first", () => {
+        const internalFirstConfig = validateConfig({
+            effect_source_priority: "internal_first",
+            palette_selection: {strategy: "first", group_consistent: true},
+        });
+
+        const newHueCaps = discoverDeviceCapabilities(createNewHueBulb(), internalFirstConfig);
+        const hueRes = resolveEffectForDevice(parseEffectRequest({effect: "sunbeam"})!, newHueCaps, {
+            config: internalFirstConfig,
+            effectDefinitions: customDefinitions,
+        });
+        expect(hueRes.ok).toBe(true);
+        if (!hueRes.ok) return;
+        expect(hueRes.plan.renderingStrategy).toBe("basic_rgb");
+        expect(hueRes.plan.usesPaletteCycle).toBe(true);
+        expect(hueRes.explanation.steps[0]).toEqual({strategy: "basic_rgb", outcome: "selected"});
+
+        const ctCaps = discoverDeviceCapabilities(createTunableWhiteBulb(), internalFirstConfig);
+        const ctRes = resolveEffectForDevice(parseEffectRequest({effect: "sunbeam"})!, ctCaps, {
+            config: internalFirstConfig,
+            effectDefinitions: customDefinitions,
+        });
+        expect(ctRes.ok).toBe(true);
+        if (!ctRes.ok) return;
+        expect(ctRes.plan.renderingStrategy).toBe("tunable_white");
+
+        // Built-in cosmos has no internal fallback copy, so it still uses native on New Hue.
+        const cosmosRes = resolveEffectForDevice(parseEffectRequest({effect: "cosmos"})!, newHueCaps, {
+            config: internalFirstConfig,
+            effectDefinitions: customDefinitions,
+        });
+        expect(cosmosRes.ok).toBe(true);
+        if (!cosmosRes.ok) return;
+        expect(cosmosRes.plan.renderingStrategy).toBe("native");
+
+        // Always-animated prism remains basic_rgb.
+        const prismRes = resolveEffectForDevice(parseEffectRequest({effect: "prism"})!, newHueCaps, {
+            config: internalFirstConfig,
+            effectDefinitions: customDefinitions,
+        });
+        expect(prismRes.ok).toBe(true);
+        if (!prismRes.ok) return;
+        expect(prismRes.plan.renderingStrategy).toBe("basic_rgb");
+        expect(prismRes.plan.usesPaletteCycle).toBe(true);
+    });
 });

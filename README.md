@@ -172,6 +172,7 @@ Place `universal_effects.json` inside your Zigbee2MQTT data directory (or set `Z
 {
   "enabled": true,
   "effect_group_mode": "individual_distinct",
+  "effect_source_priority": "native_first",
   "palette_selection": {
     "strategy": "random",
     "group_consistent": true
@@ -221,6 +222,15 @@ mosquitto_pub -t 'zigbee2mqtt/Family Room/universal_effect' \
 mosquitto_pub -t 'zigbee2mqtt/Jellyfish Lamp/universal_effect' \
   -m '{"effect": "christmas", "effect_group_mode": "individual_distinct"}'
 ```
+
+#### `effect_source_priority`
+
+Chooses which source wins when an effect has both a native version and an internal fallback copy (`paletteCycle.trigger: "fallback"`). Always-animated palette effects (`trigger: "always"`, such as `prism`) and effects without an internal fallback copy keep their normal behavior.
+
+| Value | Priority order |
+| --- | --- |
+| `native_first` (default) | Native effect -> Translated native (`native_substitution`) -> Internal copy (`basic_rgb` palette cycle). |
+| `internal_first` | Internal copy (`basic_rgb` palette cycle) -> Native effect -> Translated native (`native_substitution`). |
 
 Home Assistant publishes an effect straight to the universal effect topic only when the discovery
 config is patched, so a script passes this key with `mqtt.publish`; `light.turn_on` cannot carry it.

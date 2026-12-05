@@ -3,6 +3,7 @@ import type {UniversalEffectsConfig} from "../types/config.js";
 export const DEFAULT_CONFIG: UniversalEffectsConfig = {
     enabled: true,
     effect_group_mode: "individual_distinct",
+    effect_source_priority: "native_first",
     palette_selection: {
         strategy: "random",
         group_consistent: true,

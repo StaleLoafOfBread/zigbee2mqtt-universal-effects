@@ -68,6 +68,20 @@ describe("Firmware Compatibility Overrides & Configuration Validation", () => {
         );
     });
 
+    it("defaults effect_source_priority to native_first and accepts internal_first", () => {
+        expect(validateConfig({}).effect_source_priority).toBe("native_first");
+        expect(validateConfig({effect_source_priority: "native_first"}).effect_source_priority).toBe("native_first");
+        expect(validateConfig({effect_source_priority: "internal_first"}).effect_source_priority).toBe(
+            "internal_first",
+        );
+    });
+
+    it("rejects an unknown effect_source_priority", () => {
+        expect(() => validateConfig({effect_source_priority: "bogus" as never})).toThrow(
+            /Invalid effect_source_priority/,
+        );
+    });
+
     it("rejects forbidden 'cycle' palette selection strategy", () => {
         expect(() =>
             validateConfig({

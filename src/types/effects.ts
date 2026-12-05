@@ -1,6 +1,7 @@
 import type {
     COMMAND_STATUSES,
     EFFECT_MODES,
+    EFFECT_SOURCE_PRIORITIES,
     GROUP_EFFECT_MODES,
     LOG_LEVELS,
     PALETTE_CYCLE_TRIGGERS,
@@ -26,6 +27,8 @@ export type RenderingStrategy = (typeof RENDERING_STRATEGIES)[number];
 export type PaletteSelectionStrategy = (typeof PALETTE_SELECTION_STRATEGIES)[number];
 
 export type GroupEffectMode = (typeof GROUP_EFFECT_MODES)[number];
+
+export type EffectSourcePriority = (typeof EFFECT_SOURCE_PRIORITIES)[number];
 
 export type CommandStatus = (typeof COMMAND_STATUSES)[number];
 

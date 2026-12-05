@@ -48,6 +48,8 @@ export interface ResolveEffectSuccess {
 
 export type ResolveEffectOutcome = ResolveEffectSuccess | ResolveEffectFailure;
 
+const INTERNAL_COPY_STRATEGY: RenderingStrategy = "basic_rgb";
+
 function isHueDevice(capabilities: DeviceCapabilities): boolean {
     const manufacturer = capabilities.manufacturer?.trim().toLowerCase();
     return manufacturer !== undefined && HUE_MANUFACTURERS.some((name) => name.toLowerCase() === manufacturer);
@@ -587,6 +589,16 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
     },
 ];
 
+function orderResolutionTiers(effectDef: EffectDefinition, config: UniversalEffectsConfig): readonly ResolutionTier[] {
+    if (config.effect_source_priority !== "internal_first" || effectDef.paletteCycle?.trigger !== "fallback") {
+        return RESOLUTION_TIERS;
+    }
+    // The internal copy (basic_rgb palette cycle) moves ahead of native and translated native.
+    const internal = RESOLUTION_TIERS.filter((tier) => tier.strategy === INTERNAL_COPY_STRATEGY);
+    const rest = RESOLUTION_TIERS.filter((tier) => tier.strategy !== INTERNAL_COPY_STRATEGY);
+    return [...internal, ...rest];
+}
+
 /**
  * Resolves a universal effect request for a single device using the 6-tier priority order:
  * 1. Native requested effect
@@ -595,6 +607,10 @@ const RESOLUTION_TIERS: readonly ResolutionTier[] = [
  * 4. Tunable-white color temperature and brightness
  * 5. Brightness-only approximation
  * 6. On/off-only approximation
+ *
+ * When `config.effect_source_priority` is `"internal_first"` and the effect defines an internal
+ * fallback copy (`paletteCycle.trigger === "fallback"`), tier 3 (`basic_rgb`) is tried ahead of
+ * tiers 1 and 2.
  */
 export function resolveEffectForDevice(
     request: EffectRequestParameters,
@@ -620,7 +636,7 @@ export function resolveEffectForDevice(
     // Tiers are attempted in priority order; the first that yields a plan wins, so collecting
     // a rejection reason for each earlier tier is what explains a fallback such as brightness-only.
     const steps: ResolutionStep[] = [];
-    for (const tier of RESOLUTION_TIERS) {
+    for (const tier of orderResolutionTiers(effectDef, options.config)) {
         const resolved = tier.resolve(effectDef, request, capabilities, options);
         if (resolved) {
             steps.push({strategy: tier.strategy, outcome: "selected"});

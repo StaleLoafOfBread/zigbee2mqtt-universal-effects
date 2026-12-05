@@ -1,4 +1,10 @@
-import type {GroupEffectMode, LogLevel, PaletteSelectionStrategy, UniversalEffectName} from "./effects.js";
+import type {
+    EffectSourcePriority,
+    GroupEffectMode,
+    LogLevel,
+    PaletteSelectionStrategy,
+    UniversalEffectName,
+} from "./effects.js";
 
 export interface PaletteSelectionConfig {
     readonly strategy: PaletteSelectionStrategy;
@@ -36,6 +42,7 @@ export interface DeviceOverrideConfig {
 export interface UniversalEffectsConfig {
     readonly enabled: boolean;
     readonly effect_group_mode: GroupEffectMode;
+    readonly effect_source_priority: EffectSourcePriority;
     readonly palette_selection: PaletteSelectionConfig;
     readonly group_optimization: GroupOptimizationConfig;
     readonly state_normalization: StateNormalizationConfig;
@@ -49,6 +56,7 @@ export interface UniversalEffectsConfig {
 export type PartialUniversalEffectsConfig = {
     readonly enabled?: boolean;
     readonly effect_group_mode?: GroupEffectMode;
+    readonly effect_source_priority?: EffectSourcePriority;
     readonly palette_selection?: Partial<PaletteSelectionConfig>;
     readonly group_optimization?: Partial<GroupOptimizationConfig>;
     readonly state_normalization?: Partial<StateNormalizationConfig>;
