@@ -47,6 +47,7 @@ strips the suffix so old callers keep working, but the spread now comes from the
 random dwell schedule: every bulb cycles its palette on its own timer, which is the staggering the
 old script used to hand-roll.
 
-The fixture sets (`synced_groups` in the old scripts) are kept: a fixture whose Zigbee group is part
-of the target is one `group_common` request, so its bulbs stay in sync, and every remaining bulb is a
-separate `individual_distinct` request so it keeps its own colour.
+The fixture sets (`synced_groups` in the old scripts) are kept, but the syncing now lives in
+Zigbee2MQTT: `sync_groups` in `universal_effects.json` names each fixture's bulbs, and the extension
+shares one palette schedule across them. The script itself just publishes one effect request per
+light, so a fixture stays in step without any group request.

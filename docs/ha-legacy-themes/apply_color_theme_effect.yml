@@ -8,15 +8,13 @@
 #     zigbee2mqtt-universal-effects extension, published to zigbee2mqtt/<entity>/universal_effect.
 #   * Private themes (birthdays, anniversary), Spiderman and TV Dynamic ride `prism` with the palette
 #     the extension cannot know, passed as `effect_color`.
-#   * Fixture sets are preserved: a fixture whose Zigbee group is part of the target is sent as ONE
-#     request with effect_group_mode=group_common, so its bulbs stay in sync; every remaining bulb is
-#     a separate request with effect_group_mode=individual_distinct.
+#   * Fixture sync groups live in Zigbee2MQTT (`sync_groups` in universal_effects.json), so every
+#     light receives the effect directly and a fixture's bulbs stay in step without group requests.
 alias: Apply Color Theme Effect
-description: >-
-  Applies a holiday colour theme through the Zigbee2MQTT universal effects extension. Each holiday is
-  one animated effect there; private and media themes use prism with a supplied palette. Fixture
-  rooms are sent as one group_common request so the fixture bulbs stay in sync, and the remaining
-  bulbs are sent separately with individual_distinct so they keep their own colours.
+description: Applies a holiday colour theme through the Zigbee2MQTT universal effects
+  extension. Each holiday is one animated effect there; private and media themes
+  use prism with a supplied palette. Fixture sync groups are configured in Zigbee2MQTT
+  so every light receives the effect directly.
 icon: mdi:palette
 mode: queued
 max: 20
@@ -29,36 +27,34 @@ fields:
       object:
   theme:
     name: Theme
-    description: >-
-      Colour theme to apply. Holiday themes are extension effects; birthdays, anniversary, Spiderman
-      and TV Dynamic are prism with a supplied palette.
+    description: Colour theme to apply. Holiday themes are extension effects; birthdays,
+      anniversary, Spiderman and TV Dynamic are prism with a supplied palette.
     default: holiday
     required: true
     selector:
       select:
         options:
-          - andrew_birthday
-          - anniversary
-          - christmas
-          - easter
-          - halloween
-          - hanukkah
-          - holiday
-          - juneteenth
-          - kate_birthday
-          - marine_corps
-          - new_years
-          - patriotic
-          - spiderman
-          - st_patricks
-          - thanksgiving
-          - tv_dynamic
-          - valentines
+        - andrew_birthday
+        - anniversary
+        - christmas
+        - easter
+        - halloween
+        - hanukkah
+        - holiday
+        - juneteenth
+        - kate_birthday
+        - marine_corps
+        - new_years
+        - patriotic
+        - spiderman
+        - st_patricks
+        - thanksgiving
+        - tv_dynamic
+        - valentines
   transition_on:
     name: On transition
-    description: >-
-      Kept for compatibility with existing callers. The extension owns the palette fade now, so this
-      no longer changes the result.
+    description: Kept for compatibility with existing callers. The extension owns
+      the palette fade now, so this no longer changes the result.
     default: 0.5
     selector:
       number:
@@ -67,221 +63,156 @@ fields:
         step: 0.5
         unit_of_measurement: seconds
 sequence:
-  - alias: Define the extension effects, the Home Assistant-only palettes, and the fixture groups
-    variables:
-      base_topic: zigbee2mqtt
-      holiday_effects:
-        christmas: christmas
-        easter: easter
-        halloween: halloween
-        hanukkah: hanukkah
-        juneteenth: juneteenth
-        marine_corps: marine_corps
-        new_years: new_years
-        patriotic: patriotic
-        st_patricks: st_patricks
-        thanksgiving: thanksgiving
-        valentines: valentines
-      theme_palettes:
-        andrew_birthday: [[15, 55, 255], [0, 110, 255], [180, 220, 255]]
-        anniversary: [[0, 185, 55], [15, 55, 255], [255, 200, 60]]
-        kate_birthday: [[0, 170, 50], [0, 235, 75], [255, 200, 40]]
-        spiderman: [[255, 0, 0], [255, 40, 0]]
-      fixture_groups:
-        - [light.tall_lamp, light.tall_lamp_outer_01, light.tall_lamp_outer_02, light.tall_lamp_outer_03]
-        - [light.kitchen_table_01, light.kitchen_table_02, light.kitchen_table_03]
-        - [light.living_room_ceiling_01, light.living_room_ceiling_02, light.living_room_ceiling_03]
-        - [light.tv_left, light.tv_middle, light.tv_right]
+- alias: Define the extension effects, the Home Assistant-only palettes, and the
+    fixture groups
+  variables:
+    base_topic: zigbee2mqtt
+    holiday_effects:
+      christmas: christmas
+      easter: easter
+      halloween: halloween
+      hanukkah: hanukkah
+      juneteenth: juneteenth
+      marine_corps: marine_corps
+      new_years: new_years
+      patriotic: patriotic
+      st_patricks: st_patricks
+      thanksgiving: thanksgiving
+      valentines: valentines
+    theme_palettes:
+      andrew_birthday:
+      - - 15
+        - 55
+        - 255
+      - - 0
+        - 110
+        - 255
+      - - 180
+        - 220
+        - 255
+      anniversary:
+      - - 0
+        - 185
+        - 55
+      - - 15
+        - 55
+        - 255
+      - - 255
+        - 200
+        - 60
+      kate_birthday:
+      - - 0
+        - 170
+        - 50
+      - - 0
+        - 235
+        - 75
+      - - 255
+        - 200
+        - 40
+      spiderman:
+      - - 255
+        - 0
+        - 0
+      - - 255
+        - 40
+        - 0
+- alias: Resolve the requested theme to an extension effect and a palette
+  variables:
+    base_theme: "{% set key = theme | string | lower | replace(' ', '_') %}\n{% set base = key[:-5] if key.endswith('_pure') else key %}\n{% if base == 'holiday' %}\n  {% set cel = (states('sensor.closest_celebration') or '') | lower %}\n  {% if 'christmas' in cel or 'xmas' in cel %}{% set base = 'christmas' %}\n  {% elif 'hanukkah' in cel or 'chanukah' in cel %}{% set base = 'hanukkah' %}\n  {% elif 'halloween' in cel %}{% set base = 'halloween' %}\n  {% elif 'thanksgiving' in cel %}{% set base = 'thanksgiving' %}\n  {% elif 'new year' in cel %}{% set base = 'new_years' %}\n  {% elif 'valentine' in cel %}{% set base = 'valentines' %}\n  {% elif 'patrick' in cel %}{% set base = 'st_patricks' %}\n  {% elif 'easter' in cel or 'good friday' in cel %}{% set base = 'easter' %}\n  {% elif 'juneteenth' in cel %}{% set base = 'juneteenth' %}\n  {% elif 'july' in cel or 'independence' in cel or 'memorial' in cel or 'veteran' in cel or 'labor' in cel or 'president' in cel or 'washington' in cel or 'lincoln' in cel %}{% set base = 'patriotic' %}\n  {% elif 'marine' in cel %}{% set base = 'marine_corps' %}\n  {% elif 'kate' in cel %}{% set base = 'kate_birthday' %}\n  {% elif 'andrew' in cel %}{% set base = 'andrew_birthday' %}\n  {% elif 'anniversary' in cel or 'wedding' in cel %}{% set base = 'anniversary' %}\n  {% else %}{% set base = 'christmas' %}{% endif %}\n{% endif %}\n{{ base }}\n"
+    resolved_effect: '{{ holiday_effects.get(base_theme, ''prism'') }}'
+    media_palette: "{% if base_theme == 'tv_dynamic' %}\n  {% from 'light_themes.jinja'
+      import active_tv_color_theme_key %}\n  {% set media_key = active_tv_color_theme_key()
+      %}\n  {% set cached = (state_attr('sensor.tv_color_theme_cache', 'themes')
+      or {}).get(media_key, {}) if media_key != '' else {} %}\n  {% set raw_colors
+      = cached.get('colors', []) %}\n  {% set ns = namespace(vibrant=[], non_black=[])
+      %}\n  {% for c in raw_colors if c is mapping %}\n    {% set r = c.get('r',
+      0) | int(0) %}\n    {% set g = c.get('g', 0) | int(0) %}\n    {% set b = c.get('b',
+      0) | int(0) %}\n    {% set mx = [r, g, b] | max %}\n    {% set mn = [r, g,
+      b] | min %}\n    {% set sat = mx - mn %}\n    {% if mx >= 55 %}\n      {%
+      set ns.non_black = ns.non_black + [[r, g, b]] %}\n      {% if not (mn >= 205
+      and sat < 45) and sat >= 30 %}\n        {% set ns.vibrant = ns.vibrant + [[r,
+      g, b]] %}\n      {% endif %}\n    {% endif %}\n  {% endfor %}\n  {{ ns.vibrant
+      if (ns.vibrant | length > 0) else (ns.non_black if (ns.non_black | length
+      > 0) else raw_colors) }}\n{% else %}\n  []\n{% endif %}\n"
+    effect_palette: '{{ media_palette if base_theme == ''tv_dynamic'' else theme_palettes.get(base_theme,
+      []) }}'
+- alias: Expand the target into available colour-capable lights
+  variables:
+    target_lights: "{% set lt = light_target if light_target is mapping else {'entity_id':
+      light_target} %}\n{% set ns = namespace(pending=[], seen=[], lights=[]) %}\n{%
+      set color_modes = ['rgb', 'rgbw', 'rgbww', 'hs', 'xy'] %}\n{% set selected
+      = lt.get('entity_id') or [] %}\n{% set ns.pending = ns.pending + ([selected]
+      if selected is string else selected) %}\n{% set selected = lt.get('area_id')
+      or [] %}\n{% for area in ([selected] if selected is string else selected)
+      %}\n  {% set ns.pending = ns.pending + area_entities(area) %}\n{% endfor %}\n{%
+      set selected = lt.get('device_id') or [] %}\n{% for device in ([selected]
+      if selected is string else selected) %}\n  {% set ns.pending = ns.pending
+      + device_entities(device) %}\n{% endfor %}\n{% set selected = lt.get('floor_id')
+      or [] %}\n{% for floor in ([selected] if selected is string else selected)
+      %}\n  {% for area in floor_areas(floor) %}\n    {% set ns.pending = ns.pending
+      + area_entities(area) %}\n  {% endfor %}\n{% endfor %}\n{% set selected =
+      lt.get('label_id') or [] %}\n{% for label in ([selected] if selected is string
+      else selected) %}\n  {% set ns.pending = ns.pending + label_entities(label)
+      %}\n{% endfor %}\n{% for _ in range(12) %}\n  {% set current = ns.pending
+      %}\n  {% set ns.pending = [] %}\n  {% for entity in current %}\n    {% if
+      entity is string and entity not in ns.seen %}\n      {% set ns.seen = ns.seen
+      + [entity] %}\n      {% set members = state_attr(entity, 'entity_id') or state_attr(entity,
+      'group_entities') or [] %}\n      {% if members is string %}\n        {% set
+      members = [members] %}\n      {% endif %}\n      {% if members %}\n        {%
+      set ns.pending = ns.pending + members %}\n      {% elif entity.startswith('light.')
+      and states(entity) != 'unavailable' %}\n        {% set modes = state_attr(entity,
+      'supported_color_modes') or [] %}\n        {% if (modes | select('in', color_modes)
+      | list | length) > 0 %}\n          {% set ns.lights = ns.lights + [entity]
+      %}\n        {% endif %}\n      {% endif %}\n    {% endif %}\n  {% endfor %}\n{%
+      endfor %}\n{{ ns.lights | unique | list }}\n"
+- alias: Build the universal effect payload
+  variables:
+    use_sunbeam: '{% set acc = (states(''input_select.themed_lights_accuracy'')
+      or ''Auto'') | lower | trim %}
 
-  - alias: Resolve the requested theme to an extension effect and a palette
-    variables:
-      base_theme: |
-        {% set key = theme | string | lower | replace(' ', '_') %}
-        {% set base = key[:-5] if key.endswith('_pure') else key %}
-        {% if base == 'holiday' %}
-          {% set cel = (states('sensor.closest_celebration') or '') | lower %}
-          {% if 'christmas' in cel or 'xmas' in cel %}{% set base = 'christmas' %}
-          {% elif 'hanukkah' in cel or 'chanukah' in cel %}{% set base = 'hanukkah' %}
-          {% elif 'halloween' in cel %}{% set base = 'halloween' %}
-          {% elif 'thanksgiving' in cel %}{% set base = 'thanksgiving' %}
-          {% elif 'new year' in cel %}{% set base = 'new_years' %}
-          {% elif 'valentine' in cel %}{% set base = 'valentines' %}
-          {% elif 'patrick' in cel %}{% set base = 'st_patricks' %}
-          {% elif 'easter' in cel or 'good friday' in cel %}{% set base = 'easter' %}
-          {% elif 'juneteenth' in cel %}{% set base = 'juneteenth' %}
-          {% elif 'july' in cel or 'independence' in cel or 'memorial' in cel or 'veteran' in cel or 'labor' in cel or 'president' in cel or 'washington' in cel or 'lincoln' in cel %}{% set base = 'patriotic' %}
-          {% elif 'marine' in cel %}{% set base = 'marine_corps' %}
-          {% elif 'kate' in cel %}{% set base = 'kate_birthday' %}
-          {% elif 'andrew' in cel %}{% set base = 'andrew_birthday' %}
-          {% elif 'anniversary' in cel or 'wedding' in cel %}{% set base = 'anniversary' %}
-          {% else %}{% set base = 'christmas' %}{% endif %}
-        {% endif %}
-        {{ base }}
-      resolved_effect: "{{ holiday_effects.get(base_theme, 'prism') }}"
-      media_palette: |
-        {% if base_theme == 'tv_dynamic' %}
-          {% from 'light_themes.jinja' import active_media_theme_source %}
-          {% set media = active_media_theme_source() | from_json %}
-          {% set media_key = media.get('cache_key', '') %}
-          {% set cached = (state_attr('sensor.tv_color_theme_cache', 'themes') or {}).get(media_key, {}) if media_key != '' else {} %}
-          {% set raw_colors = cached.get('colors', []) %}
-          {% set ns = namespace(vibrant=[], non_black=[]) %}
-          {% for c in raw_colors if c is mapping %}
-            {% set r = c.get('r', 0) | int(0) %}
-            {% set g = c.get('g', 0) | int(0) %}
-            {% set b = c.get('b', 0) | int(0) %}
-            {% set mx = [r, g, b] | max %}
-            {% set mn = [r, g, b] | min %}
-            {% set sat = mx - mn %}
-            {% if mx >= 55 %}
-              {% set ns.non_black = ns.non_black + [[r, g, b]] %}
-              {% if not (mn >= 205 and sat < 45) and sat >= 30 %}
-                {% set ns.vibrant = ns.vibrant + [[r, g, b]] %}
-              {% endif %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.vibrant if (ns.vibrant | length > 0) else (ns.non_black if (ns.non_black | length > 0) else raw_colors) }}
-        {% else %}
-          []
-        {% endif %}
-      effect_palette: >-
-        {{ media_palette if base_theme == 'tv_dynamic' else theme_palettes.get(base_theme, []) }}
+      {{ acc == ''bright'' or (acc == ''auto'' and not is_state(''binary_sensor.visual_media_playing'',
+      ''on'')) }}
 
-  - alias: Expand the target into available colour-capable lights
-    variables:
-      target_lights: |
-        {% set lt = light_target if light_target is mapping else {'entity_id': light_target} %}
-        {% set ns = namespace(pending=[], seen=[], lights=[]) %}
-        {% set color_modes = ['rgb', 'rgbw', 'rgbww', 'hs', 'xy'] %}
-        {% set selected = lt.get('entity_id') or [] %}
-        {% set ns.pending = ns.pending + ([selected] if selected is string else selected) %}
-        {% set selected = lt.get('area_id') or [] %}
-        {% for area in ([selected] if selected is string else selected) %}
-          {% set ns.pending = ns.pending + area_entities(area) %}
-        {% endfor %}
-        {% set selected = lt.get('device_id') or [] %}
-        {% for device in ([selected] if selected is string else selected) %}
-          {% set ns.pending = ns.pending + device_entities(device) %}
-        {% endfor %}
-        {% set selected = lt.get('floor_id') or [] %}
-        {% for floor in ([selected] if selected is string else selected) %}
-          {% for area in floor_areas(floor) %}
-            {% set ns.pending = ns.pending + area_entities(area) %}
-          {% endfor %}
-        {% endfor %}
-        {% set selected = lt.get('label_id') or [] %}
-        {% for label in ([selected] if selected is string else selected) %}
-          {% set ns.pending = ns.pending + label_entities(label) %}
-        {% endfor %}
-        {% for _ in range(12) %}
-          {% set current = ns.pending %}
-          {% set ns.pending = [] %}
-          {% for entity in current %}
-            {% if entity is string and entity not in ns.seen %}
-              {% set ns.seen = ns.seen + [entity] %}
-              {% set members = state_attr(entity, 'entity_id') or state_attr(entity, 'group_entities') or [] %}
-              {% if members is string %}
-                {% set members = [members] %}
-              {% endif %}
-              {% if members %}
-                {% set ns.pending = ns.pending + members %}
-              {% elif entity.startswith('light.') and has_value(entity) %}
-                {% set modes = state_attr(entity, 'supported_color_modes') or [] %}
-                {% if (modes | select('in', color_modes) | list | length) > 0 %}
-                  {% set ns.lights = ns.lights + [entity] %}
-                {% endif %}
-              {% endif %}
-            {% endif %}
-          {% endfor %}
-        {% endfor %}
-        {{ ns.lights | unique | list }}
-
-  - alias: Pick the fixture rooms as one unit and leave the remaining bulbs to their own colours
-    variables:
-      room_groups: |
-        {% set ns = namespace(out=[]) %}
-        {% for state in states.light %}
-          {% set members = state_attr(state.entity_id, 'group_entities') or [] %}
-          {% if (members | length) > 1 and (members | reject('in', target_lights) | list | length) == 0 %}
-            {% set ns.out = ns.out + [state.entity_id] %}
-          {% endif %}
-        {% endfor %}
-        {{ ns.out }}
-      target_units: |
-        {% set ns = namespace(units=[], best=none, best_len=0) %}
-        {% for fixture in fixture_groups %}
-          {% set members = fixture | select('in', target_lights) | list %}
-          {% if (members | length) > 1 %}
-            {% set ns.best = none %}
-            {% set ns.best_len = 0 %}
-            {% for group in room_groups %}
-              {% set group_members = state_attr(group, 'group_entities') or [] %}
-              {% set missing = members | reject('in', group_members) | list %}
-              {% if (missing | length) == 0 and (ns.best is none or (group_members | length) < ns.best_len) %}
-                {% set ns.best = group %}
-                {% set ns.best_len = group_members | length %}
-              {% endif %}
-            {% endfor %}
-            {% if ns.best is not none and ns.best not in ns.units %}
-              {% set ns.units = ns.units + [ns.best] %}
-            {% endif %}
-          {% endif %}
-        {% endfor %}
-        {{ ns.units }}
-      rest_lights: |
-        {% set covered = namespace(ids=[]) %}
-        {% for unit in target_units %}
-          {% set covered.ids = covered.ids + (state_attr(unit, 'group_entities') or []) %}
-        {% endfor %}
-        {{ target_lights | reject('in', covered.ids) | list }}
-      common_payload: |
-        {% set payload = {'effect': resolved_effect, 'effect_group_mode': 'group_common'} %}
-        {% if (effect_palette | length) >= 2 %}
-          {% set payload = dict(payload, effect_color=effect_palette) %}
-        {% endif %}
-        {{ payload | to_json }}
-      distinct_payload: |
-        {% set payload = {'effect': resolved_effect, 'effect_group_mode': 'individual_distinct'} %}
-        {% if (effect_palette | length) >= 2 %}
-          {% set payload = dict(payload, effect_color=effect_palette) %}
-        {% endif %}
-        {{ payload | to_json }}
-
-  - alias: Stop cleanly when no colour-capable lights are available
-    if:
-      - condition: template
-        value_template: "{{ (target_lights | length) == 0 }}"
-    then:
-      - stop: No available colour-capable lights in light_target
-
-  - alias: Mark the target lights as manually controlled in Adaptive Lighting
-    action: adaptive_lighting.set_manual_control
+      '
+    effect_payload: "{% set payload = {'effect': resolved_effect} %}\n{% if (effect_palette
+      | length) >= 2 %}\n  {% set payload = dict(payload, effect_color=effect_palette)
+      %}\n{% endif %}\n{% if use_sunbeam | bool %}\n  {% set payload = dict(payload,
+      effect_overlay='sunbeam', effect_overlay_speed=0.2) %}\n{% endif %}\n{{ payload
+      | to_json }}\n"
+- alias: Stop cleanly when no colour-capable lights are available
+  if:
+  - condition: template
+    value_template: '{{ (target_lights | length) == 0 }}'
+  then:
+  - stop: No available colour-capable lights in light_target
+- alias: Resolve target lights managed by Adaptive Lighting
+  variables:
+    al_target_lights: "{% set al_raw = (state_attr('switch.adaptive_lighting_home',
+      'lights') or (state_attr('switch.adaptive_lighting_home', 'configuration')
+      or {}).get('lights') or []) %}\n{% set ns = namespace(expanded=[]) %}\n{%
+      for e in al_raw %}\n  {% set ns.expanded = ns.expanded + [e] %}\n  {% set
+      m = state_attr(e, 'group_entities') or state_attr(e, 'entity_id') or [] %}\n
+      \ {% set ns.expanded = ns.expanded + ([m] if m is string else m) %}\n{% endfor
+      %}\n{{ target_lights | select('in', ns.expanded) | list }}"
+- alias: Mark the target lights as manually controlled in Adaptive Lighting
+  if:
+  - condition: template
+    value_template: '{{ al_target_lights | length > 0 }}'
+  then:
+  - action: adaptive_lighting.set_manual_control
     continue_on_error: true
     data:
-      lights: |
-        {% set al_lights = (state_attr('switch.adaptive_lighting_home', 'lights') or [])
-          + (state_attr('switch.adaptive_lighting_master_bedroom', 'lights') or []) %}
-        {{ target_lights | select('in', al_lights) | list }}
+      entity_id: switch.adaptive_lighting_home
+      lights: '{{ al_target_lights }}'
       manual_control: true
-
-  - alias: Send each fixture room as one group command so its bulbs stay in sync
-    repeat:
-      for_each: "{{ target_units }}"
-      sequence:
-        - action: mqtt.publish
-          data:
-            topic: "{{ base_topic }}/{{ state_attr(repeat.item, 'friendly_name') }}/universal_effect"
-            payload: "{{ common_payload }}"
-            qos: 0
-            retain: false
-
-  - alias: Send the remaining bulbs separately so each keeps its own colour
-    repeat:
-      for_each: "{{ rest_lights }}"
-      sequence:
-        - action: mqtt.publish
-          data:
-            topic: "{{ base_topic }}/{{ state_attr(repeat.item, 'friendly_name') }}/universal_effect"
-            payload: "{{ distinct_payload }}"
-            qos: 0
-            retain: false
+- alias: Publish the universal effect to each target light
+  repeat:
+    for_each: '{{ target_lights }}'
+    sequence:
+    - action: mqtt.publish
+      data:
+        topic: '{{ base_topic }}/{{ state_attr(repeat.item, ''friendly_name'') }}/universal_effect'
+        payload: '{{ effect_payload }}'
+        qos: 0
+        retain: false
