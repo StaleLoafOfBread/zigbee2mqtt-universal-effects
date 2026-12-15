@@ -141,6 +141,49 @@ describe("Distinct palette picks (individual_distinct group mode)", () => {
         expect(picker("a", ["a"], colors)(palette, 0, [], "random", () => 0)).toBe(1);
     });
 
+    it("skips a change that would remove the bulb's colour when there are more bulbs than palette colours", () => {
+        const palette = [RED, GREEN, BLUE];
+        // Four bulbs, three colours: this bulb is alone on red while the other three share green
+        // and blue, so leaving red would make red disappear from the room.
+        const colors = new Map([["b", GREEN], ["c", GREEN], ["d", BLUE]]);
+
+        expect(picker("a", ["a", "b", "c", "d"], colors)(palette, 0, [], "sequence", () => 0)).toBe(0);
+    });
+
+    it("allows a change away from a shared colour when bulbs outnumber palette colours", () => {
+        const palette = [RED, GREEN, BLUE];
+        const colors = new Map([["b", RED], ["c", GREEN], ["d", BLUE]]);
+
+        // Another bulb also shows red, so red remains present when this bulb moves.
+        expect(
+            picker("a", ["a", "b", "c", "d"], colors)(palette, 0, [], "sequence", () => 0),
+        ).not.toBe(0);
+    });
+
+    it("does not skip changes when there are no more bulbs than palette colours", () => {
+        const three = [RED, GREEN, BLUE];
+        // Three bulbs, three colours: every bulb is alone on its colour, so skipping would freeze
+        // the whole cycle. The change must happen.
+        const equal = new Map([["b", GREEN], ["c", BLUE]]);
+        expect(
+            picker("a", ["a", "b", "c"], equal)(three, 0, [], "sequence", () => 0),
+        ).not.toBe(0);
+
+        // Fewer bulbs than colours is the same case for a single-bulb room or a two-bulb group.
+        expect(
+            picker("a", ["a", "b"], equal)(three, 0, [], "sequence", () => 0),
+        ).not.toBe(0);
+        expect(picker("a", ["a"], new Map())(three, 0, [], "sequence", () => 0)).not.toBe(0);
+    });
+
+    it("counts distinct palette colours, not duplicate palette entries", () => {
+        const palette = [RED, RED, GREEN];
+        // Three bulbs but only two distinct colours: the green bulb is alone on green, so it
+        // skips instead of removing green from the room.
+        const colors = new Map([["b", RED], ["c", RED]]);
+        expect(picker("a", ["a", "b", "c"], colors)(palette, 2, [], "sequence", () => 0)).toBe(2);
+    });
+
     it("breaks area ties in distinct fallback by least global usage, then randomly", () => {
         const colors = new Map([["b", GREEN]]);
         const palette = [RED, GREEN, BLUE, YELLOW];

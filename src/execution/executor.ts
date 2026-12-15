@@ -38,7 +38,11 @@ import type {
 } from "../types/execution.js";
 import type {KeyValue, Z2MDevice, Z2MEntity, Z2MEventBus, Z2MGroup, Z2MState, Z2MZigbee} from "../types/z2m.js";
 import {isFiniteNumber} from "../utils/guards.js";
-import {createDistinctCycleIndexPicker, ensureDistinctStartColors} from "./distinct-colors.js";
+import {
+    createColorCoverageIndexPicker,
+    createDistinctCycleIndexPicker,
+    ensureDistinctStartColors,
+} from "./distinct-colors.js";
 import {planExecutionBatches, planGroupBatch} from "../core/planning/grouping.js";
 import {
     normalizeCyclePalette,
@@ -635,6 +639,12 @@ export class EffectExecutor {
             options.targetGroup === undefined && nonSyncedPlans.length === 1
                 ? this.getAreaMemberIds(nonSyncedPlans[0]!.deviceId, [...this.deps.zigbee.groupsIterator()])
                 : plans.map((plan) => plan.deviceId);
+        // Synced members change colour together as one unit, so they cannot guarantee that a
+        // colour stays present; only independently cycling bulbs count for colour coverage.
+        const coverageMemberIds =
+            options.targetGroup === undefined && nonSyncedPlans.length === 1
+                ? memberIds
+                : nonSyncedPlans.map((plan) => plan.deviceId);
         // Read the room's live colours on every step: `random` picks the colour the fewest members
         // are showing, so a member's step has to see what the others have moved to before it.
         const colorsInUse = (): readonly NormalizedColor[] =>
@@ -670,15 +680,20 @@ export class EffectExecutor {
                 globalColorsInUse,
                 onTick: (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
                 randomFn,
-                ...(options.groupMode === "individual_distinct"
-                    ? {
-                          nextIndexPicker: createDistinctCycleIndexPicker(
+                nextIndexPicker:
+                    options.groupMode === "individual_distinct"
+                        ? createDistinctCycleIndexPicker(
                               plan.deviceId,
                               memberIds,
                               this.cycleColors,
+                              coverageMemberIds,
+                          )
+                        : createColorCoverageIndexPicker(
+                              plan.deviceId,
+                              memberIds,
+                              this.cycleColors,
+                              coverageMemberIds,
                           ),
-                      }
-                    : {}),
             });
         }
     }

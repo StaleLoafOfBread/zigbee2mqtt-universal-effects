@@ -437,6 +437,45 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
+    it("retries a skipped change after a short dwell instead of the normal one", async () => {
+        const runtime = createMockRuntime([]);
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(runtime.logger, "error"));
+        let picks = 0;
+        let ticks = 0;
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "prism",
+            palette: EFFECT_DEFINITIONS.prism.palette,
+            initialColor: CHRISTMAS_RED,
+            mode: "sequence",
+            randomFn: ZERO_RANDOM,
+            nextIndexPicker: (_palette, currentIndex) => {
+                picks += 1;
+                return currentIndex;
+            },
+            onTick: async () => {
+                ticks += 1;
+            },
+        });
+
+        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(60);
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(picks).toBe(1);
+        expect(ticks).toBe(0);
+        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.SKIP_RETRY_DWELL_MS / 1000,
+        );
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.SKIP_RETRY_DWELL_MS - 1);
+        expect(picks).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(picks).toBe(2);
+        expect(ticks).toBe(0);
+
+        scheduler.cancelAll();
+    });
+
     it("defaults every animated palette to 100% brightness", () => {
         for (const effect of [
             EFFECT_DEFINITIONS.christmas,
@@ -927,21 +966,25 @@ describe("Animated palette effects", () => {
         for (const color of startColors) {
             expect(paletteColors).toContainEqual(color);
         }
-        let previousColors = new Map(
+        const currentColors = new Map(
             transport.commands.map((command) => [command.targetId, command.payload.color]),
         );
 
-        for (let round = 1; round <= 2; round += 1) {
+        for (let round = 1; round <= 4; round += 1) {
             const before = transport.commands.length;
             await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
             const steps = transport.commands.slice(before);
-            expect(steps).toHaveLength(4);
+            // Bulbs alone on a colour skip their change to keep that colour present, but the
+            // group has more bulbs than colours, so some bulb always has a shared colour to move.
+            expect(steps.length).toBeGreaterThan(0);
             for (const step of steps) {
                 expect(paletteColors).toContainEqual(step.payload.color);
-                // Every bulb still steps; a palette smaller than the group cannot stop that.
-                expect(step.payload.color).not.toEqual(previousColors.get(step.targetId));
+                expect(step.payload.color).not.toEqual(currentColors.get(step.targetId));
+                currentColors.set(step.targetId, step.payload.color);
             }
-            previousColors = new Map(steps.map((step) => [step.targetId, step.payload.color]));
+            // Every palette colour stays represented across the group.
+            const shown = [...currentColors.values()].map((color) => JSON.stringify(color));
+            expect(new Set(shown).size).toBe(3);
         }
 
         executor.cancelEffectCycle();
@@ -1395,4 +1438,5 @@ describe("Animated palette effects", () => {
 
         executor.cancelEffectCycle();
     });
+
 });

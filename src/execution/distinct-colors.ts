@@ -7,6 +7,84 @@ import {
     pickNextCycleIndex,
 } from "./palette-cycle.js";
 
+function countDistinctPaletteColors(palette: readonly NormalizedColor[]): number {
+    const distinct: NormalizedColor[] = [];
+    for (const color of palette) {
+        if (!distinct.some((existing) => colorsApproximatelyMatch(existing, color))) {
+            distinct.push(color);
+        }
+    }
+    return distinct.length;
+}
+
+/**
+ * Whether changing this bulb away from its current palette colour would remove that colour from
+ * the room. The rule only applies when there are more active bulbs than palette colours: with as
+ * many colours as bulbs every bulb can be alone on its colour, so skipping every such change would
+ * stop the cycle for good. More bulbs than colours always leaves at least one shared colour that
+ * can move while every colour stays represented.
+ */
+function shouldPreserveCurrentColor(
+    deviceId: string,
+    memberIds: readonly string[],
+    coverageMemberIds: readonly string[],
+    colors: ReadonlyMap<string, NormalizedColor>,
+    palette: readonly NormalizedColor[],
+    currentIndex: number,
+): boolean {
+    const currentColor = palette[currentIndex];
+    if (currentColor === undefined) {
+        return false;
+    }
+    const paletteColorCount = countDistinctPaletteColors(palette);
+    if (paletteColorCount < 2) {
+        return false;
+    }
+    const activeBulbCount = coverageMemberIds.filter(
+        (memberId) => memberId === deviceId || colors.has(memberId),
+    ).length;
+    if (activeBulbCount <= paletteColorCount) {
+        return false;
+    }
+    const shownByAnother = memberIds.some((memberId) => {
+        if (memberId === deviceId) {
+            return false;
+        }
+        const shownColor = colors.get(memberId);
+        return shownColor !== undefined && colorsApproximatelyMatch(shownColor, currentColor);
+    });
+    return !shownByAnother;
+}
+
+/**
+ * Wraps a palette index picker with the colour-preservation rule: a bulb does not leave a colour
+ * that no other bulb is showing, as long as there are more bulbs than palette colours so that
+ * movement remains possible. It returns the current index to skip the change.
+ */
+export function createColorCoverageIndexPicker(
+    deviceId: string,
+    memberIds: readonly string[],
+    colors: ReadonlyMap<string, NormalizedColor>,
+    coverageMemberIds: readonly string[] = memberIds,
+    basePicker: PaletteCycleIndexPicker = pickNextCycleIndex,
+): PaletteCycleIndexPicker {
+    return (palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse = []) => {
+        if (
+            shouldPreserveCurrentColor(
+                deviceId,
+                memberIds,
+                coverageMemberIds,
+                colors,
+                palette,
+                currentIndex,
+            )
+        ) {
+            return currentIndex;
+        }
+        return basePicker(palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse);
+    };
+}
+
 function pickUnusedColor(
     palette: readonly NormalizedColor[],
     shown: readonly NormalizedColor[],
@@ -92,6 +170,7 @@ export function createDistinctCycleIndexPicker(
     deviceId: string,
     memberIds: readonly string[],
     colors: ReadonlyMap<string, NormalizedColor>,
+    coverageMemberIds: readonly string[] = memberIds,
 ): PaletteCycleIndexPicker {
     const others = memberIds.filter((memberId) => memberId !== deviceId);
     const isShownByAnotherMember = (color: NormalizedColor): boolean =>
@@ -106,6 +185,19 @@ export function createDistinctCycleIndexPicker(
         });
 
     return (palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse = []) => {
+        if (
+            shouldPreserveCurrentColor(
+                deviceId,
+                memberIds,
+                coverageMemberIds,
+                colors,
+                palette,
+                currentIndex,
+            )
+        ) {
+            return currentIndex;
+        }
+
         const picked = pickNextCycleIndex(palette, currentIndex, colorsInUse, mode, randomFn, globalColorsInUse);
         const pickedColor = palette[picked];
         if (others.length === 0 || pickedColor === undefined || !isShownByAnotherMember(pickedColor)) {

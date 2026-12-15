@@ -311,8 +311,9 @@ export class PaletteCycleScheduler {
         }
     }
 
-    private arm(cycle: ActivePaletteCycle): void {
+    private arm(cycle: ActivePaletteCycle, overrideDwellMs?: number): void {
         const dwellMs =
+            overrideDwellMs ??
             cycle.minuteDwellMs ??
             Math.round(
                 randomBetween(
@@ -353,6 +354,15 @@ export class PaletteCycleScheduler {
             globalColorsInUse,
         );
         const color = cycle.palette[nextIndex]!;
+        if (colorsApproximatelyMatch(color, cycle.palette[cycle.currentIndex]!)) {
+            // The picker skipped this change to keep the current colour present in the room.
+            // Send nothing and retry soon instead of waiting a full dwell.
+            this.arm(
+                cycle,
+                Math.round(EFFECT_CYCLE_TIMING.SKIP_RETRY_DWELL_MS / cycle.speedFactor),
+            );
+            return;
+        }
         const transitionSeconds = Math.round(
             randomBetween(
                 EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
