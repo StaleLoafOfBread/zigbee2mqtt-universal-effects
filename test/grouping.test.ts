@@ -379,6 +379,67 @@ describe("Group Execution & Zigbee Traffic Optimization", () => {
         expect(report.individualCommandsSent).toBe(0);
     });
 
+    it("sends native effects individually when a group mixes Hue models", async () => {
+        const tv = createNewHueBulb("0x01", "TV Left");
+        const lampBase = createNewHueBulb("0x02", "Jellyfish Lamp", "1.164.2");
+        const jellyfish = {
+            ...lampBase,
+            zh: {...lampBase.zh, modelID: "LCA014"},
+            definition: {...lampBase.definition!, model: "929003853803"},
+        };
+        const room = createMockGroup(44, "Family Room", [tv, jellyfish]);
+        const runtime = createMockRuntime([tv, jellyfish], [room]);
+        const transport = new RecordingTransport();
+        const stateStore = new LogicalStateStore();
+
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: DEFAULT_CONFIG,
+            stateStore,
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const report = await executor.execute(room, parseEffectRequest({effect: "fireplace"})!);
+
+        expect(report.zigbeeGroupCommandsSent).toBe(0);
+        expect(report.individualCommandsSent).toBe(2);
+        expect(transport.commands.map((command) => command.kind)).toEqual(["device", "device"]);
+        expect(transport.commands.map((command) => command.targetName)).toEqual(["TV Left", "Jellyfish Lamp"]);
+        expect(transport.commands.every((command) => command.payload.effect === "fireplace")).toBe(true);
+    });
+
+    it("resolves group_common native effects per device when the group mixes models", async () => {
+        const tv = createNewHueBulb("0x01", "TV Left");
+        const lampBase = createNewHueBulb("0x02", "Jellyfish Lamp", "1.164.2");
+        const jellyfish = {
+            ...lampBase,
+            zh: {...lampBase.zh, modelID: "LCA014"},
+            definition: {...lampBase.definition!, model: "929003853803"},
+        };
+        const room = createMockGroup(45, "Family Room", [tv, jellyfish]);
+        const runtime = createMockRuntime([tv, jellyfish], [room]);
+        const transport = new RecordingTransport();
+        const stateStore = new LogicalStateStore();
+
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({effect_group_mode: "group_common"}),
+            stateStore,
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const report = await executor.execute(room, parseEffectRequest({effect: "fireplace"})!);
+
+        expect(report.zigbeeGroupCommandsSent).toBe(0);
+        expect(report.individualCommandsSent).toBe(2);
+        expect(transport.commands.map((command) => command.kind)).toEqual(["device", "device"]);
+        expect(transport.commands.every((command) => command.payload.effect === "fireplace")).toBe(true);
+    });
+
     it("keeps ONE group command for an animated palette in group_best mode", async () => {
         vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
         try {

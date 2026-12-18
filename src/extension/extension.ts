@@ -5,6 +5,7 @@ import {
     EFFECT_CYCLE_ATTRIBUTES,
     HA_DISCOVERY_QOS,
     LIGHT_PROPERTY,
+    LIGHT_STATES,
     STATE_CHANGE_REASON_UNIVERSAL_EFFECT,
     STOP_EFFECT_VALUE_SET,
     TOPIC_CONSTANTS,
@@ -82,6 +83,32 @@ function buildStopEffectPayload(payload: KeyValue, stopEffect: string | undefine
         delete nextPayload[LIGHT_PROPERTY.EFFECT];
     }
     return nextPayload;
+}
+
+function isPureStopEffectPayload(payload: KeyValue): boolean {
+    const keys = Object.keys(payload);
+    return keys.length === 1 && keys[0] === LIGHT_PROPERTY.EFFECT;
+}
+
+function findMajorityGroupStopEffect(entries: readonly {readonly stopEffect: string | undefined}[]): string | undefined {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+        if (entry.stopEffect === undefined) {
+            continue;
+        }
+        counts.set(entry.stopEffect, (counts.get(entry.stopEffect) ?? 0) + 1);
+    }
+
+    let bestEffect: string | undefined;
+    let bestCount = 0;
+    for (const [effect, count] of counts) {
+        if (count > bestCount) {
+            bestEffect = effect;
+            bestCount = count;
+        }
+    }
+
+    return bestCount >= 2 ? bestEffect : undefined;
 }
 
 /**
@@ -468,7 +495,39 @@ export class UniversalLightEffectsExtension {
         endpointName?: string,
     ): Promise<void> {
         const requestedEffect = String(payload[LIGHT_PROPERTY.EFFECT]).trim();
-        const resolved = this.getTargetDevices(entity).map((device) => ({
+
+        if (entity.isDevice()) {
+            const stopEffect = resolveStopEffectCommand(
+                this.explainCapabilities(entity).capabilities.advertisedEffects,
+                requestedEffect,
+            );
+            const nextPayload = buildStopEffectPayload(payload, stopEffect);
+            await this.forwardTranslatedOrPublishState(entity, nextPayload, endpointName);
+            return;
+        }
+
+        const pureStop = isPureStopEffectPayload(payload);
+        // Pure stop commands only need to reach available (and, when stopping without turning on,
+        // currently-on) members so an offline or off nightlight cannot force a 20+ device unicast
+        // fan-out across a whole-home group.
+        const activeDevices = this.getTargetDevices(entity).filter((device) => {
+            if (!this.stateStore.isDeviceAvailable(device.ieeeAddr)) {
+                return false;
+            }
+            if (pureStop && this.state.exists(device) && this.state.get(device)?.[LIGHT_PROPERTY.STATE] === LIGHT_STATES.OFF) {
+                return false;
+            }
+            return true;
+        });
+
+        if (activeDevices.length === 0) {
+            if (this.state.exists(entity)) {
+                await this.publishEntityState(entity, this.state.get(entity), STATE_CHANGE_REASON_UNIVERSAL_EFFECT);
+            }
+            return;
+        }
+
+        const activeResolved = activeDevices.map((device) => ({
             device,
             stopEffect: resolveStopEffectCommand(
                 this.explainCapabilities(device).capabilities.advertisedEffects,
@@ -476,21 +535,33 @@ export class UniversalLightEffectsExtension {
             ),
         }));
 
-        if (entity.isDevice()) {
-            const nextPayload = buildStopEffectPayload(payload, resolved[0]?.stopEffect);
+        const uniqueStopEffects = new Set(activeResolved.map((entry) => entry.stopEffect));
+        if (uniqueStopEffects.size <= 1) {
+            const nextPayload = buildStopEffectPayload(payload, activeResolved[0]?.stopEffect);
             await this.forwardTranslatedOrPublishState(entity, nextPayload, endpointName);
             return;
         }
 
-        const uniqueStopEffects = new Set(resolved.map((entry) => entry.stopEffect));
-        if (uniqueStopEffects.size <= 1) {
-            const nextPayload = buildStopEffectPayload(payload, resolved[0]?.stopEffect);
-            await this.forwardTranslatedOrPublishState(entity, nextPayload, endpointName);
-            return;
+        if (pureStop) {
+            const groupStopEffect = findMajorityGroupStopEffect(activeResolved);
+            if (groupStopEffect !== undefined) {
+                await this.forwardTranslatedOrPublishState(
+                    entity,
+                    buildStopEffectPayload(payload, groupStopEffect),
+                    endpointName,
+                );
+                for (const {device, stopEffect} of activeResolved) {
+                    if (stopEffect === groupStopEffect || stopEffect === undefined) {
+                        continue;
+                    }
+                    this.forwardToStandardSet(device, JSON.stringify(buildStopEffectPayload(payload, stopEffect)));
+                }
+                return;
+            }
         }
 
         let forwardedAny = false;
-        for (const {device, stopEffect} of resolved) {
+        for (const {device, stopEffect} of activeResolved) {
             const nextPayload = buildStopEffectPayload(payload, stopEffect);
             if (Object.keys(nextPayload).length > 0) {
                 this.forwardToStandardSet(device, JSON.stringify(nextPayload));

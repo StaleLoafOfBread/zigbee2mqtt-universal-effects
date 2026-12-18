@@ -266,21 +266,22 @@ export const EFFECT_CATALOG = {
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
         fallbackColorTempBrightnessPct: 60,
-        paletteCycle: {trigger: "always"},
+        // Accent mode repeats gold slots for Christmas; other palettes default to white.
+        paletteCycle: {trigger: "always", accentColor: "gold"},
     },
     hanukkah: {
-        description: "Each bulb cycles between deep blue and sky blue",
-        // The Festival of Lights: a deep flag blue and a lighter sky blue. The palette has no white
-        // step of its own; `defaultOverlay` layers the `glisten` native effect so the bulb's own
-        // shimmer supplies the candle-light motion over those colours.
+        description: "Each bulb cycles between deep blue, sky blue, and pale ice blue",
+        // The Festival of Lights: a deep flag blue, a sky blue, and a very pale ice blue for
+        // brightness without a native overlay.
         palette: [
             [0, 56, 184],
             [58, 160, 255],
+            [210, 232, 255],
         ],
         defaultBrightnessPct: 100,
         fallbackColorTempKelvin: 2700,
         fallbackColorTempBrightnessPct: 65,
-        paletteCycle: {trigger: "always", defaultOverlay: "glisten"},
+        paletteCycle: {trigger: "always"},
     },
     halloween: {
         description: "Each bulb cycles between slime green, purple, and orange",
@@ -415,5 +416,25 @@ export const EFFECT_CATALOG = {
         fallbackColorTempKelvin: 3000,
         fallbackColorTempBrightnessPct: 75,
         paletteCycle: {trigger: "always"},
+    },
+    police: {
+        description: "Rapid red and blue flashing police lights",
+        palette: [
+            [255, 0, 0],
+            [0, 0, 255],
+        ],
+        defaultBrightnessPct: 100,
+        fallbackColorTempKelvin: 5000,
+        fallbackColorTempBrightnessPct: 100,
+        paletteCycle: {
+            trigger: "always",
+            defaultMode: "sequence",
+            timing: {
+                minDwellMs: 1500,
+                maxDwellMs: 1500,
+                minTransitionSeconds: 0,
+                maxTransitionSeconds: 0,
+            },
+        },
     },
 } as const satisfies Record<string, EffectCatalogEntry>;

@@ -11,6 +11,38 @@ import type {AnimatedEffectName, EffectCatalogEntry, UniversalEffectName} from "
  */
 export const PALETTE_CYCLE_TRIGGERS = ["always", "fallback"] as const;
 
+/**
+ * How an animated palette treats accent slots:
+ * - `pure`: cycle the defined palette unchanged.
+ * - `accent`: add or repeat gold/white until accent slots equal all non-accent slots combined.
+ */
+export const EFFECT_PALETTE_MODES = ["pure", "accent"] as const;
+
+/** Derived lookup so request parsing and palette resolution share one membership check. */
+export const EFFECT_PALETTE_MODE_SET: ReadonlySet<string> = new Set(EFFECT_PALETTE_MODES);
+
+/** Accent colour choices for `accent` palette mode. */
+export const PALETTE_ACCENTS = ["gold", "white"] as const;
+
+/** Default accent colour when a palette has neither white nor gold. */
+export const DEFAULT_PALETTE_ACCENT = "white" as const;
+
+/** RGB values used for generated accent slots. */
+export const PALETTE_ACCENT_RGB = {
+    gold: [255, 200, 20],
+    white: [255, 255, 255],
+} as const satisfies Record<(typeof PALETTE_ACCENTS)[number], readonly [number, number, number]>;
+
+/**
+ * Tolerances for recognizing existing white/gold palette entries. The patriotic off-white stripe
+ * counts as white, and the legacy gold/amber palette entries count as gold.
+ */
+export const PALETTE_ACCENT_MATCH = {
+    WHITE_MIN_CHANNEL: 220,
+    WHITE_MAX_CHANNEL_SPREAD: 40,
+    GOLD_CHANNEL_DELTA: 25,
+} as const;
+
 const CATALOG_ENTRIES = Object.entries(EFFECT_CATALOG) as [UniversalEffectName, EffectCatalogEntry][];
 
 /**
@@ -96,6 +128,7 @@ export const DIAGNOSTICS_REQUEST_KEY = "diagnostics";
  */
 export const EFFECT_SETTING_KEYS = {
     COLOR: "effect_color",
+    PALETTE_MODE: "effect_palette_mode",
     SPEED: "effect_speed",
     MODE: "effect_mode",
     SYNC_ID: "effect_sync_id",

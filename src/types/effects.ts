@@ -1,9 +1,11 @@
 import type {
     COMMAND_STATUSES,
     EFFECT_MODES,
+    EFFECT_PALETTE_MODES,
     EFFECT_SOURCE_PRIORITIES,
     GROUP_EFFECT_MODES,
     LOG_LEVELS,
+    PALETTE_ACCENTS,
     PALETTE_CYCLE_TRIGGERS,
     PALETTE_SELECTION_STRATEGIES,
     RENDERING_STRATEGIES,
@@ -21,6 +23,10 @@ export type AnimatedEffectName = {
 export type PaletteCycleTrigger = (typeof PALETTE_CYCLE_TRIGGERS)[number];
 
 export type EffectMode = (typeof EFFECT_MODES)[number];
+
+export type EffectPaletteMode = (typeof EFFECT_PALETTE_MODES)[number];
+
+export type PaletteAccent = (typeof PALETTE_ACCENTS)[number];
 
 export type RenderingStrategy = (typeof RENDERING_STRATEGIES)[number];
 
@@ -62,16 +68,28 @@ export type NormalizedColor =
     | {readonly format: "hs"; readonly value: HsColor}
     | {readonly format: "hex"; readonly value: HexColor};
 
+export interface PaletteCycleTiming {
+    readonly minDwellMs: number;
+    readonly maxDwellMs: number;
+    readonly minTransitionSeconds: number;
+    readonly maxTransitionSeconds: number;
+}
+
 export interface PaletteCycleConfig {
     readonly trigger: PaletteCycleTrigger;
     readonly palette?: readonly RgbTuple[];
     readonly defaultSpeed?: number;
     readonly defaultMode?: EffectMode;
+    /** Accent colour added by `effect_palette_mode: "accent"` when the palette has no gold/white. */
+    readonly accentColor?: PaletteAccent;
+    readonly timing?: PaletteCycleTiming;
     /**
      * Colour-modifiable native effect layered onto the cycle when the request names no
      * `effect_overlay`, so the hardware adds its own motion to the palette colours.
      */
     readonly defaultOverlay?: string;
+    /** Default hardware speed (0-1) for `defaultOverlay` when the request omits `effect_overlay_speed`. */
+    readonly defaultOverlaySpeed?: number;
 }
 
 export interface EffectCatalogSubstitution {
@@ -109,6 +127,11 @@ export interface EffectDefinition {
     readonly paletteCycle?: PaletteCycleConfig;
 }
 
+export interface EffectCyclePaletteOptions {
+    readonly effectColor?: readonly RgbTuple[];
+    readonly effectPaletteMode?: EffectPaletteMode;
+}
+
 export interface EffectRequestParameters {
     readonly effect: string;
     readonly color?: NormalizedColor;
@@ -117,6 +140,8 @@ export interface EffectRequestParameters {
     readonly transition?: number;
     /** Colours supplied with the request, replacing an animated effect's own palette. */
     readonly effectColor?: readonly RgbTuple[];
+    /** Whether an animated palette stays unchanged (`pure`) or repeats white/gold accents (`accent`). */
+    readonly effectPaletteMode?: EffectPaletteMode;
     /**
      * Speed for the animated schedule, clamped to `EFFECT_SPEED_LIMITS`: 0-1 is the Hue-style scale
      * for the dwell and fade, and above 1 it is the dwell itself, in minutes.

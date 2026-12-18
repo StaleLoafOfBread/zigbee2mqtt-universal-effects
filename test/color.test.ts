@@ -5,11 +5,13 @@ import {
     EFFECT_DEFINITIONS,
     getEffectDefinition,
     isAnimatedEffect,
+    resolveEffectCyclePalette,
 } from "../src/core/effects/definitions.js";
 import {EFFECT_PALETTES} from "../src/core/effects/palettes.js";
 import {PREFERRED_SUBSTITUTIONS} from "../src/core/effects/substitutions.js";
 import {
     ANIMATED_EFFECT_NAMES,
+    EFFECT_PALETTE_MODES,
     GROUP_EFFECT_MODES,
     NON_COLOR_MODIFIABLE_NATIVE_EFFECTS,
     UNIVERSAL_EFFECTS,
@@ -139,6 +141,127 @@ describe("Holiday palette effects", () => {
         expect(res.ok).toBe(true);
         if (!res.ok) return;
         expect(res.plan.renderingStrategy).toBe("basic_rgb");
+    });
+});
+
+describe("Animated palette accent mode", () => {
+    it("parses effect_palette_mode, rejects unknown values, and strips it from passthrough", () => {
+        for (const mode of EFFECT_PALETTE_MODES) {
+            const request = parseEffectRequest({
+                effect: "christmas",
+                effect_palette_mode: mode,
+                flash: "short",
+            })!;
+            expect(request.effectPaletteMode).toBe(mode);
+            expect(request.effectSettingsError).toBeUndefined();
+            expect(request.passthroughProperties).toEqual({flash: "short"});
+        }
+
+        const invalid = parseEffectRequest({effect: "christmas", effect_palette_mode: "fancy"})!;
+        expect(invalid.effectPaletteMode).toBeUndefined();
+        expect(invalid.effectSettingsError).toContain("effect_palette_mode");
+    });
+
+    it("leaves every animated palette unchanged in pure mode and by default", () => {
+        for (const name of ANIMATED_EFFECT_NAMES) {
+            const definition = getEffectDefinition(name)!;
+            expect(resolveEffectCyclePalette(definition)).toEqual(definition.palette);
+            expect(resolveEffectCyclePalette(definition, {effectPaletteMode: "pure"})).toEqual(
+                definition.palette,
+            );
+        }
+    });
+
+    it("adds gold slots to Christmas and repeats patriotic's existing white slots", () => {
+        const [red, green] = EFFECT_DEFINITIONS.christmas.palette;
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.christmas, {effectPaletteMode: "accent"}),
+        ).toEqual([red, green, [255, 200, 20], [255, 200, 20]]);
+
+        const [patrioticRed, patrioticWhite, patrioticBlue] = EFFECT_DEFINITIONS.patriotic.palette;
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.patriotic, {effectPaletteMode: "accent"}),
+        ).toEqual([patrioticRed, patrioticBlue, patrioticWhite, patrioticWhite]);
+        expect(resolveEffectCyclePalette(EFFECT_DEFINITIONS.patriotic)).toEqual([
+            patrioticRed,
+            patrioticWhite,
+            patrioticBlue,
+        ]);
+    });
+
+    it("gives existing accents equal slots to all other colours combined", () => {
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.marine_corps, {effectPaletteMode: "accent"}),
+        ).toEqual(EFFECT_DEFINITIONS.marine_corps.palette);
+
+        const [greenA, greenB, gold] = EFFECT_DEFINITIONS.st_patricks.palette;
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.st_patricks, {effectPaletteMode: "accent"}),
+        ).toEqual([greenA, greenB, gold, gold]);
+
+        const newYears = resolveEffectCyclePalette(EFFECT_DEFINITIONS.new_years, {
+            effectPaletteMode: "accent",
+        });
+        expect(newYears).toHaveLength(8);
+        expect(
+            newYears.filter(([red, green, blue]) => red === 255 && green === 200 && blue === 40),
+        ).toHaveLength(4);
+
+        const hanukkah = resolveEffectCyclePalette(EFFECT_DEFINITIONS.hanukkah, {
+            effectPaletteMode: "accent",
+        });
+        expect(hanukkah).toHaveLength(6);
+        expect(hanukkah.slice(3)).toEqual([
+            [255, 255, 255],
+            [255, 255, 255],
+            [255, 255, 255],
+        ]);
+    });
+
+    it("applies accent mode to a supplied effect_color palette and selects from it", () => {
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.prism, {
+                effectColor: [
+                    [255, 0, 0],
+                    [0, 255, 0],
+                ],
+                effectPaletteMode: "accent",
+            }),
+        ).toEqual([
+            [255, 0, 0],
+            [0, 255, 0],
+            [255, 255, 255],
+            [255, 255, 255],
+        ]);
+        expect(
+            resolveEffectCyclePalette(EFFECT_DEFINITIONS.prism, {
+                effectColor: [
+                    [255, 0, 0],
+                    [0, 255, 0],
+                ],
+                effectPaletteMode: "pure",
+            }),
+        ).toEqual([
+            [255, 0, 0],
+            [0, 255, 0],
+        ]);
+
+        const bulb = createIkeaRgbBulb("0x01", "IKEA", []);
+        const config = validateConfig({palette_selection: {strategy: "random"}});
+        const caps = discoverDeviceCapabilities(bulb, config);
+        const pure = resolveEffectForDevice(
+            parseEffectRequest({effect: "patriotic", effect_palette_mode: "pure"})!,
+            caps,
+            {config, randomFn: () => 0.99},
+        );
+        expect(pure.ok && pure.plan.payload.color).toEqual({r: 10, g: 45, b: 255});
+
+        const accent = resolveEffectForDevice(
+            parseEffectRequest({effect: "patriotic", effect_palette_mode: "accent"})!,
+            caps,
+            {config, randomFn: () => 0.99},
+        );
+        expect(accent.ok && accent.plan.payload.color).toEqual({r: 235, g: 240, b: 255});
     });
 });
 

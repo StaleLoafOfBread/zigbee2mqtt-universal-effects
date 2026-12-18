@@ -27,6 +27,7 @@ export {
 
 export {EFFECT_CATALOG} from "./effects/catalog.js";
 export {
+    applyPaletteAccent,
     buildEffectDefinition,
     EFFECT_DEFINITIONS,
     getEffectCyclePalette,
@@ -35,6 +36,7 @@ export {
     hasPaletteCycle,
     isAnimatedEffect,
     isUniversalEffect,
+    resolveEffectCyclePalette,
 } from "./effects/definitions.js";
 export {EFFECT_PALETTES} from "./effects/palettes.js";
 export {PREFERRED_SUBSTITUTIONS} from "./effects/substitutions.js";
@@ -48,6 +50,7 @@ export {
     type GroupBatchOptions,
     planExecutionBatches,
     planGroupBatch,
+    shareEffectCommandCompatibility,
 } from "./planning/grouping.js";
 
 export {

@@ -1,7 +1,13 @@
 import {EFFECT_CYCLE_TIMING, EFFECT_SPEED_LIMITS, NEUTRAL_WHITE_RGB} from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
 import {colorsApproximatelyMatch, rgbTupleToNormalizedColor} from "../core/resolution/color.js";
-import type {EffectMode, NormalizedColor, RgbTuple, UniversalEffectName} from "../types/effects.js";
+import type {
+    EffectMode,
+    NormalizedColor,
+    PaletteCycleTiming,
+    RgbTuple,
+    UniversalEffectName,
+} from "../types/effects.js";
 
 /**
  * Applies one palette-cycle step: the colour the bulb should now show and how long it should take to
@@ -29,6 +35,7 @@ export interface PaletteCycleStartOptions {
     readonly initialColor?: NormalizedColor;
     readonly mode?: EffectMode;
     readonly speed?: number;
+    readonly timing?: PaletteCycleTiming;
     /**
      * Every colour the group is currently showing, including this bulb, read fresh on each step.
      * `random` counts how many entries show each palette colour and picks the least-used one. Omit
@@ -58,6 +65,7 @@ interface ActivePaletteCycle {
     readonly mode: EffectMode;
     readonly speedFactor: number;
     readonly minuteDwellMs?: number;
+    readonly timing: PaletteCycleTiming;
     readonly onTick: PaletteCycleTickHandler;
     readonly randomFn: () => number;
     readonly nextIndexPicker: PaletteCycleIndexPicker;
@@ -69,6 +77,13 @@ interface ActivePaletteCycle {
     nextChangeAt: string;
     timer?: ReturnType<typeof setTimeout>;
 }
+
+const DEFAULT_CYCLE_TIMING: PaletteCycleTiming = {
+    minDwellMs: EFFECT_CYCLE_TIMING.MIN_DWELL_MS,
+    maxDwellMs: EFFECT_CYCLE_TIMING.MAX_DWELL_MS,
+    minTransitionSeconds: EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
+    maxTransitionSeconds: EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS,
+};
 
 function clampUnitInterval(value: number): number {
     return Math.min(1, Math.max(0, value));
@@ -263,11 +278,10 @@ export class PaletteCycleScheduler {
         const paletteColors = normalizeCyclePalette(options.palette);
         const initialIndex = pickInitialCycleIndex(paletteColors, options.initialColor, randomFn);
 
+        const timing = options.timing ?? DEFAULT_CYCLE_TIMING;
         const speedFactor = resolveCycleSpeedFactor(options.speed);
         const defaultTransitionSeconds = Math.round(
-            (EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS + EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS) /
-                2 /
-                speedFactor,
+            (timing.minTransitionSeconds + timing.maxTransitionSeconds) / 2 / speedFactor,
         );
 
         const cycle: ActivePaletteCycle = {
@@ -277,6 +291,7 @@ export class PaletteCycleScheduler {
             mode: options.mode ?? "random",
             speedFactor,
             minuteDwellMs: resolveMinuteDwellMs(options.speed),
+            timing,
             onTick: options.onTick,
             randomFn,
             nextIndexPicker: options.nextIndexPicker ?? pickNextCycleIndex,
@@ -316,13 +331,10 @@ export class PaletteCycleScheduler {
             overrideDwellMs ??
             cycle.minuteDwellMs ??
             Math.round(
-                randomBetween(
-                    EFFECT_CYCLE_TIMING.MIN_DWELL_MS,
-                    EFFECT_CYCLE_TIMING.MAX_DWELL_MS,
-                    cycle.randomFn,
-                ) / cycle.speedFactor,
+                randomBetween(cycle.timing.minDwellMs, cycle.timing.maxDwellMs, cycle.randomFn) /
+                    cycle.speedFactor,
             );
-        cycle.dwellSeconds = Math.round(dwellMs / 1000);
+        cycle.dwellSeconds = Number((dwellMs / 1000).toFixed(2));
         cycle.nextChangeAt = new Date(Date.now() + dwellMs).toISOString();
         const timer = setTimeout(() => {
             void this.advance(cycle);
@@ -353,8 +365,16 @@ export class PaletteCycleScheduler {
             cycle.randomFn,
             globalColorsInUse,
         );
+        const currentColor = cycle.palette[cycle.currentIndex]!;
         const color = cycle.palette[nextIndex]!;
-        if (colorsApproximatelyMatch(color, cycle.palette[cycle.currentIndex]!)) {
+        if (colorsApproximatelyMatch(color, currentColor)) {
+            if (cycle.mode === "sequence" && nextIndex !== cycle.currentIndex) {
+                // Consecutive duplicate slots (such as accent mode's repeated gold) each get a dwell.
+                // Advance through the duplicate slot without sending a no-op colour command.
+                cycle.currentIndex = nextIndex;
+                this.arm(cycle);
+                return;
+            }
             // The picker skipped this change to keep the current colour present in the room.
             // Send nothing and retry soon instead of waiting a full dwell.
             this.arm(
@@ -365,8 +385,8 @@ export class PaletteCycleScheduler {
         }
         const transitionSeconds = Math.round(
             randomBetween(
-                EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS,
-                EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS,
+                cycle.timing.minTransitionSeconds,
+                cycle.timing.maxTransitionSeconds,
                 cycle.randomFn,
             ) / cycle.speedFactor,
         );

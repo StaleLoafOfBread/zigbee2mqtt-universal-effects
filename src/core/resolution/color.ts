@@ -4,6 +4,8 @@ import {
     EFFECT_MODES,
     EFFECT_MODE_SET,
     EFFECT_PALETTE_LIMITS,
+    EFFECT_PALETTE_MODES,
+    EFFECT_PALETTE_MODE_SET,
     EFFECT_SETTING_KEYS,
     EFFECT_SPEED_LIMITS,
     GROUP_EFFECT_MODES,
@@ -19,6 +21,7 @@ import {
 import type {ColorTempRange} from "../../types/capabilities.js";
 import type {
     EffectMode,
+    EffectPaletteMode,
     EffectRequestParameters,
     GroupEffectMode,
     NormalizedColor,
@@ -46,6 +49,7 @@ const KNOWN_REQUEST_KEYS = new Set<string>([
     LIGHT_PROPERTY.STATE,
     DIAGNOSTICS_REQUEST_KEY,
     EFFECT_SETTING_KEYS.COLOR,
+    EFFECT_SETTING_KEYS.PALETTE_MODE,
     EFFECT_SETTING_KEYS.SPEED,
     EFFECT_SETTING_KEYS.MODE,
     EFFECT_SETTING_KEYS.SYNC_ID,
@@ -243,6 +247,7 @@ export function extractUserBrightness(payload: KeyValue): number | undefined {
 
 interface ParsedEffectSettings {
     readonly color?: readonly RgbTuple[];
+    readonly paletteMode?: EffectPaletteMode;
     readonly speed?: number;
     readonly mode?: EffectMode;
     readonly syncId?: string;
@@ -299,6 +304,10 @@ function isEffectMode(value: unknown): value is EffectMode {
     return typeof value === "string" && EFFECT_MODE_SET.has(value);
 }
 
+function isEffectPaletteMode(value: unknown): value is EffectPaletteMode {
+    return typeof value === "string" && EFFECT_PALETTE_MODE_SET.has(value);
+}
+
 function isGroupEffectMode(value: unknown): value is GroupEffectMode {
     return typeof value === "string" && GROUP_EFFECT_MODE_SET.has(value);
 }
@@ -320,6 +329,19 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
                     `each [r, g, b], {r, g, b}, or #rrggbb.`,
             };
         }
+    }
+
+    let paletteMode: EffectPaletteMode | undefined;
+    const rawPaletteMode = payload[EFFECT_SETTING_KEYS.PALETTE_MODE];
+    if (rawPaletteMode !== undefined) {
+        if (!isEffectPaletteMode(rawPaletteMode)) {
+            return {
+                error:
+                    `'${EFFECT_SETTING_KEYS.PALETTE_MODE}' must be one of ` +
+                    `${EFFECT_PALETTE_MODES.join(", ")}.`,
+            };
+        }
+        paletteMode = rawPaletteMode;
     }
 
     let speed: number | undefined;
@@ -394,7 +416,7 @@ export function extractEffectSettings(payload: KeyValue): ParsedEffectSettings {
         groupMode = rawGroupMode;
     }
 
-    return {color, speed, mode, syncId, overlay, overlaySpeed, groupMode};
+    return {color, paletteMode, speed, mode, syncId, overlay, overlaySpeed, groupMode};
 }
 
 /**
@@ -424,6 +446,7 @@ export function parseEffectRequest(payload: KeyValue): EffectRequestParameters |
         brightness: extractUserBrightness(payload),
         transition: isFiniteNumber(transition) && transition >= 0 ? transition : undefined,
         effectColor: effectSettings.color,
+        effectPaletteMode: effectSettings.paletteMode,
         effectSpeed: effectSettings.speed,
         effectMode: effectSettings.mode,
         effectSyncId: effectSettings.syncId,

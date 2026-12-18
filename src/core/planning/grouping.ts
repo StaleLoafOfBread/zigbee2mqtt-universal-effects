@@ -1,4 +1,5 @@
-import {MIN_ZIGBEE_GROUP_MEMBERS} from "../../constants/index.js";
+import {LIGHT_PROPERTY, MIN_ZIGBEE_GROUP_MEMBERS} from "../../constants/index.js";
+import type {DeviceCapabilities} from "../../types/capabilities.js";
 import type {UniversalEffectsConfig} from "../../types/config.js";
 import type {ExecutionBatch, PhysicalCommandPayload, ResolvedEffectPlan} from "../../types/execution.js";
 import type {KeyValue, Z2MGroup} from "../../types/z2m.js";
@@ -41,6 +42,29 @@ function stableSerialize(value: unknown): string {
 
 export function buildCompatibilityKey(plan: ResolvedEffectPlan): string {
     return `${plan.endpointName ?? ""}|${stableSerialize(plan.payload)}`;
+}
+
+function effectCommandIdentity(capabilities: DeviceCapabilities): string {
+    return [
+        capabilities.manufacturer ?? "",
+        capabilities.modelId ?? "",
+        capabilities.definitionModel ?? "",
+        capabilities.firmwareVersion ?? "",
+    ].join("|");
+}
+
+/**
+ * Zigbee2MQTT's Hue native-control path sends group effect commands through a
+ * manufacturer-specific cluster. Some members of a mixed-model group ignore that command, so an
+ * effect command can use a shared groupcast only when every member has the same identity.
+ */
+export function shareEffectCommandCompatibility(capabilities: readonly DeviceCapabilities[]): boolean {
+    const first = capabilities[0];
+    if (first === undefined) {
+        return true;
+    }
+    const identity = effectCommandIdentity(first);
+    return capabilities.every((capabilitiesItem) => effectCommandIdentity(capabilitiesItem) === identity);
 }
 
 function collectGroupMemberIds(group: Z2MGroup): Set<string> {
@@ -92,6 +116,16 @@ function findMatchingZigbeeGroup(
 
     const partitionDeviceIds = new Set(partitionPlans.map((plan) => plan.deviceId));
     if (partitionDeviceIds.size < MIN_ZIGBEE_GROUP_MEMBERS) {
+        return undefined;
+    }
+
+    const hasEffectCommand = partitionPlans.some(
+        (plan) => typeof plan.payload[LIGHT_PROPERTY.EFFECT] === "string",
+    );
+    if (
+        hasEffectCommand &&
+        !shareEffectCommandCompatibility(partitionPlans.map((plan) => plan.capabilities))
+    ) {
         return undefined;
     }
 

@@ -1,5 +1,12 @@
 import {randomUUID} from "node:crypto";
-import {findMatchingPaletteColor, getUserDeviceOverride} from "../core/index.js";
+import {
+    findMatchingPaletteColor,
+    getEffectDefinition,
+    getUserDeviceOverride,
+    hasPaletteCycle,
+    resolveEffectCyclePalette,
+    shareEffectCommandCompatibility,
+} from "../core/index.js";
 import {discoverDeviceCapabilities} from "../core/capabilities/discovery.js";
 import {intersectCapabilities} from "../core/capabilities/group-common.js";
 import {
@@ -12,7 +19,6 @@ import {
     SYNC_CYCLE_KEY_PREFIX,
 } from "../constants/index.js";
 import type {DiagnosticLogger} from "../diagnostics/logger.js";
-import {getEffectCyclePalette, getEffectDefinition, hasPaletteCycle} from "../core/effects/definitions.js";
 import {toStandardSetTopic} from "../extension/topic.js";
 import {colorToPayloadValue, colorsApproximatelyMatch, selectPaletteColor} from "../core/resolution/color.js";
 import {resolveEffectForDevice} from "../core/resolution/resolver.js";
@@ -25,6 +31,7 @@ import type {
     GroupEffectMode,
     NormalizedColor,
     PaletteSelectionStrategy,
+    RgbTuple,
     UniversalEffectName,
 } from "../types/effects.js";
 import type {
@@ -145,14 +152,29 @@ interface SyncCycleState {
     readonly cycleKey: string;
     readonly effectName: UniversalEffectName;
     readonly effectOverlay?: string;
+    readonly palette: readonly RgbTuple[];
     readonly members: Map<string, ResolvedEffectPlan>;
     color: NormalizedColor;
 }
 
 interface PendingSyncColor {
     readonly effectName: UniversalEffectName;
+    readonly palette: readonly RgbTuple[];
     readonly color: NormalizedColor;
     refs: number;
+}
+
+function cyclePalettesMatch(left: readonly RgbTuple[], right: readonly RgbTuple[]): boolean {
+    return (
+        left.length === right.length &&
+        left.every((color, index) => {
+            const other = right[index];
+            return (
+                other !== undefined &&
+                color.every((channel, channelIndex) => channel === other[channelIndex])
+            );
+        })
+    );
 }
 
 export interface EffectExecutorDependencies {
@@ -314,10 +336,11 @@ export class EffectExecutor {
             return undefined;
         }
 
-        const commonCapabilities = intersectCapabilities(
-            devices.map((device) => this.getCapabilities(device, availableGroups, now)),
-            {groupId: group.ID, groupName: group.name},
-        );
+        const memberCapabilities = devices.map((device) => this.getCapabilities(device, availableGroups, now));
+        const commonCapabilities = intersectCapabilities(memberCapabilities, {
+            groupId: group.ID,
+            groupName: group.name,
+        });
         const outcome = resolveEffectForDevice(request, commonCapabilities, {
             config: this.deps.config,
             effectDefinitions: this.deps.effectDefinitions,
@@ -330,6 +353,16 @@ export class EffectExecutor {
         if (!outcome.ok) {
             this.deps.diagnostics.warn(
                 `No solution is common to every member of '${group.name}'; '${request.effect}' is resolved per device instead: ${outcome.reason}`,
+            );
+            return undefined;
+        }
+
+        if (
+            typeof outcome.plan.payload[LIGHT_PROPERTY.EFFECT] === "string" &&
+            !shareEffectCommandCompatibility(memberCapabilities)
+        ) {
+            this.deps.diagnostics.warn(
+                `Group '${group.name}' mixes device models or firmware; '${request.effect}' is resolved per device instead of sent as a group effect command.`,
             );
             return undefined;
         }
@@ -530,8 +563,9 @@ export class EffectExecutor {
         const {strategy, groupConsistent} = this.resolveGroupPaletteSettings(targetGroup);
         // A palette supplied with the request replaces the effect's own, so the shared colour has to
         // come from that one, exactly like a per-device resolution would choose it.
-        const defaultPalette = usesCycle ? getEffectCyclePalette(effectDef) : effectDef.palette;
-        const palette = request.effectColor ?? defaultPalette;
+        const palette = usesCycle
+            ? resolveEffectCyclePalette(effectDef, request)
+            : request.effectColor ?? effectDef.palette;
         return {
             strategy,
             color: mustShareColor || groupConsistent ? selectPaletteColor(palette, strategy, randomFn) : undefined,
@@ -541,8 +575,8 @@ export class EffectExecutor {
     /**
      * Registers a palette cycle for every animated plan that carries a colour and whose command
      * succeeded. Bulbs that fell back to tunable white, brightness, or on/off keep their static
-     * result: there is no colour to cycle through. The request's `effect_color`, `effect_speed`, and
-     * `effect_mode` settings apply to every animated effect.
+     * result: there is no colour to cycle through. The request's `effect_color`, `effect_palette_mode`,
+     * `effect_speed`, and `effect_mode` settings apply to every animated effect.
      *
      * A `group_common` request registers ONE schedule for the whole group, so its steps stay a
      * single group command. Every other mode keeps one schedule per bulb.
@@ -594,10 +628,11 @@ export class EffectExecutor {
                 this.paletteCycles.start({
                     deviceId: cycleKey,
                     effectName: first.requestedEffect,
-                    palette: request.effectColor ?? getEffectCyclePalette(firstDef),
+                    palette: resolveEffectCyclePalette(firstDef, request),
                     initialColor: first.selectedColor,
                     mode: request.effectMode ?? firstDef.paletteCycle?.defaultMode,
                     speed: request.effectSpeed ?? firstDef.paletteCycle?.defaultSpeed,
+                    timing: firstDef.paletteCycle?.timing,
                     globalColorsInUse,
                     onTick: (color, transitionSeconds) =>
                         this.applyGroupCycleColor(options.targetGroup!, members, color, transitionSeconds),
@@ -620,13 +655,29 @@ export class EffectExecutor {
             }
         }
 
+        const availableGroups = [...this.deps.zigbee.groupsIterator()];
+        const getAreaColorsInUse =
+            (memberIds: readonly string[]): (() => readonly NormalizedColor[]) =>
+            () =>
+                memberIds
+                    .map((memberId) => this.cycleColors.get(memberId))
+                    .filter((color): color is NormalizedColor => color !== undefined);
+
         for (const [syncId, syncPlans] of syncedPlansById) {
+            const firstSyncPlan = syncPlans[0];
+            const syncAreaMemberIds =
+                options.targetGroup !== undefined
+                    ? plans.map((plan) => plan.deviceId)
+                    : firstSyncPlan !== undefined
+                      ? this.getAreaMemberIds(firstSyncPlan.deviceId, availableGroups)
+                      : [];
             this.startSyncEffectCycle(
                 syncId,
                 syncPlans,
                 succeededDeviceIds,
                 request,
                 randomFn,
+                getAreaColorsInUse(syncAreaMemberIds),
                 globalColorsInUse,
             );
         }
@@ -637,7 +688,7 @@ export class EffectExecutor {
 
         const memberIds =
             options.targetGroup === undefined && nonSyncedPlans.length === 1
-                ? this.getAreaMemberIds(nonSyncedPlans[0]!.deviceId, [...this.deps.zigbee.groupsIterator()])
+                ? this.getAreaMemberIds(nonSyncedPlans[0]!.deviceId, availableGroups)
                 : plans.map((plan) => plan.deviceId);
         // Synced members change colour together as one unit, so they cannot guarantee that a
         // colour stays present; only independently cycling bulbs count for colour coverage.
@@ -647,10 +698,7 @@ export class EffectExecutor {
                 : nonSyncedPlans.map((plan) => plan.deviceId);
         // Read the room's live colours on every step: `random` picks the colour the fewest members
         // are showing, so a member's step has to see what the others have moved to before it.
-        const colorsInUse = (): readonly NormalizedColor[] =>
-            memberIds
-                .map((memberId) => this.cycleColors.get(memberId))
-                .filter((color): color is NormalizedColor => color !== undefined);
+        const colorsInUse = getAreaColorsInUse(memberIds);
 
         for (const plan of nonSyncedPlans) {
             // Only a plan that uses a palette cycle and carries a colour has something to fade
@@ -672,10 +720,11 @@ export class EffectExecutor {
             this.paletteCycles.start({
                 deviceId: plan.deviceId,
                 effectName: plan.requestedEffect,
-                palette: request.effectColor ?? getEffectCyclePalette(effectDef),
+                palette: resolveEffectCyclePalette(effectDef, request),
                 initialColor: plan.selectedColor,
                 mode: request.effectMode ?? effectDef.paletteCycle?.defaultMode,
                 speed: request.effectSpeed ?? effectDef.paletteCycle?.defaultSpeed,
+                timing: effectDef.paletteCycle?.timing,
                 colorsInUse,
                 globalColorsInUse,
                 onTick: (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
@@ -722,7 +771,7 @@ export class EffectExecutor {
 
         const adjusted = ensureDistinctStartColors(
             cyclingPlans,
-            normalizeCyclePalette(request.effectColor ?? getEffectCyclePalette(effectDef)),
+            normalizeCyclePalette(resolveEffectCyclePalette(effectDef, request)),
             randomFn,
             globalColorsInUse,
             alreadyShownInGroup,
@@ -875,6 +924,7 @@ export class EffectExecutor {
         succeededDeviceIds: ReadonlySet<string>,
         request: EffectRequestParameters,
         randomFn: () => number,
+        areaColorsInUse: () => readonly NormalizedColor[],
         globalColorsInUse: () => readonly NormalizedColor[],
     ): void {
         const syncPlans = plans.filter(
@@ -895,14 +945,17 @@ export class EffectExecutor {
         }
 
         const cycleKey = `${SYNC_CYCLE_KEY_PREFIX}${syncId}`;
+        const palette = resolveEffectCyclePalette(effectDef, request);
         const existingSync = this.syncCycles.get(syncId);
 
         // Join an already-running sync schedule without resetting its timer so all members stay
-        // aligned on both colour and step timing.
+        // aligned on both colour and step timing. A changed palette restarts the shared schedule
+        // instead, so a new effect_palette_mode or effect_color takes effect for the sync group.
         if (
             existingSync &&
             existingSync.effectName === effectName &&
             existingSync.effectOverlay === request.effectOverlay &&
+            cyclePalettesMatch(existingSync.palette, palette) &&
             this.paletteCycles.isActive(cycleKey)
         ) {
             for (const plan of syncPlans) {
@@ -918,6 +971,7 @@ export class EffectExecutor {
             cycleKey,
             effectName,
             effectOverlay: request.effectOverlay,
+            palette,
             members: new Map(syncPlans.map((plan) => [plan.deviceId, plan])),
             color: first.selectedColor!,
         };
@@ -932,11 +986,12 @@ export class EffectExecutor {
         this.paletteCycles.start({
             deviceId: cycleKey,
             effectName,
-            palette: request.effectColor ?? getEffectCyclePalette(effectDef),
+            palette,
             initialColor: syncState.color,
             mode: request.effectMode ?? effectDef.paletteCycle?.defaultMode,
             speed: request.effectSpeed ?? effectDef.paletteCycle?.defaultSpeed,
-            colorsInUse: () => [syncState.color],
+            timing: effectDef.paletteCycle?.timing,
+            colorsInUse: areaColorsInUse,
             globalColorsInUse,
             onTick: (color, transitionSeconds) => this.applySyncCycleColor(syncState, color, transitionSeconds),
             randomFn,
@@ -1132,16 +1187,26 @@ export class EffectExecutor {
         ) {
             return undefined;
         }
+        const effectDef = getEffectDefinition(request.effect, this.deps.effectDefinitions);
+        if (!effectDef) {
+            return undefined;
+        }
+        const palette = resolveEffectCyclePalette(effectDef, request);
         const existingSync = this.syncCycles.get(syncId);
         if (
             existingSync &&
             existingSync.effectName === request.effect &&
+            cyclePalettesMatch(existingSync.palette, palette) &&
             this.paletteCycles.isActive(existingSync.cycleKey)
         ) {
             return existingSync.color;
         }
         const pending = this.pendingSyncColors.get(syncId);
-        if (pending && pending.effectName === request.effect) {
+        if (
+            pending &&
+            pending.effectName === request.effect &&
+            cyclePalettesMatch(pending.palette, palette)
+        ) {
             return pending.color;
         }
         return undefined;
@@ -1170,7 +1235,7 @@ export class EffectExecutor {
             return undefined;
         }
 
-        const palette = normalizeCyclePalette(request.effectColor ?? getEffectCyclePalette(effectDef));
+        const palette = normalizeCyclePalette(resolveEffectCyclePalette(effectDef, request));
         const areaMemberIds = this.getAreaMemberIds(device.ieeeAddr, availableGroups);
         const areaColors = areaMemberIds
             .map((id) => this.cycleColors.get(id))
@@ -1198,7 +1263,7 @@ export class EffectExecutor {
         if (!effectDef) {
             return undefined;
         }
-        const palette = normalizeCyclePalette(request.effectColor ?? getEffectCyclePalette(effectDef));
+        const palette = normalizeCyclePalette(resolveEffectCyclePalette(effectDef, request));
         return findMatchingPaletteColor(palette, getPhysicalState(deviceId), priorCycleColors.get(deviceId));
     }
 
@@ -1428,14 +1493,24 @@ export class EffectExecutor {
                 ) {
                     continue;
                 }
+                const effectDef = getEffectDefinition(request.effect, this.deps.effectDefinitions);
+                if (!effectDef) {
+                    continue;
+                }
+                const palette = resolveEffectCyclePalette(effectDef, request);
                 seenSyncKeys.add(syncId);
                 const existingPending = this.pendingSyncColors.get(syncId);
-                if (existingPending && existingPending.effectName === plan.requestedEffect) {
+                if (
+                    existingPending &&
+                    existingPending.effectName === plan.requestedEffect &&
+                    cyclePalettesMatch(existingPending.palette, palette)
+                ) {
                     existingPending.refs += 1;
                     acquiredSyncEntries.push({key: syncId, entry: existingPending});
                 } else {
                     const entry: PendingSyncColor = {
                         effectName: plan.requestedEffect,
+                        palette,
                         color: plan.selectedColor,
                         refs: 1,
                     };

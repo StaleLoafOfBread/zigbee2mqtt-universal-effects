@@ -5,7 +5,7 @@ import {
     LIGHT_STATES,
     STOP_EFFECT_COMMAND_VALUES,
 } from "../../constants/index.js";
-import {getEffectCyclePalette, getEffectDefinition} from "../effects/definitions.js";
+import {getEffectDefinition, resolveEffectCyclePalette} from "../effects/definitions.js";
 import type {DeviceCapabilities} from "../../types/capabilities.js";
 import type {UniversalEffectsConfig} from "../../types/config.js";
 import type {
@@ -355,8 +355,11 @@ function tryResolveBasicRgb(
         );
         if (overlayEffect !== undefined) {
             payload.effect = overlayEffect;
-            if (request.effectOverlaySpeed !== undefined) {
-                payload[EFFECT_SETTING_KEYS.SPEED] = request.effectOverlaySpeed;
+            const overlaySpeed =
+                request.effectOverlaySpeed ??
+                (request.effectOverlay === undefined ? effectDef.paletteCycle?.defaultOverlaySpeed : undefined);
+            if (overlaySpeed !== undefined) {
+                payload[EFFECT_SETTING_KEYS.SPEED] = overlaySpeed;
             }
         } else {
             const stopEffect = resolveStopEffectCommand(capabilities.advertisedEffects);
@@ -379,10 +382,12 @@ function tryResolveBasicRgb(
         payload.color_temp = selectedColorTempMireds;
     } else {
         const paletteStrategy = resolveEffectivePaletteStrategy(capabilities, options);
-        const palette = usesPaletteCycle ? getEffectCyclePalette(effectDef) : effectDef.palette;
+        const palette = usesPaletteCycle
+            ? resolveEffectCyclePalette(effectDef, request)
+            : request.effectColor ?? effectDef.palette;
         selectedColor =
             options.preselectedPaletteColor ??
-            selectPaletteColor(request.effectColor ?? palette, paletteStrategy, options.randomFn);
+            selectPaletteColor(palette, paletteStrategy, options.randomFn);
         payload.color = colorToPayloadValue(selectedColor);
     }
 

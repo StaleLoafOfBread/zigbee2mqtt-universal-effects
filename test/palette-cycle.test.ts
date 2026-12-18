@@ -641,6 +641,38 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
+    it("applies accent slots and gives each repeated slot its own dwell in sequence mode", async () => {
+        const bulb = createIkeaRgbBulb("0x01", "Hallway", []);
+        const runtime = createMockRuntime([bulb]);
+        const transport = new RecordingTransport();
+        const executor = createExecutor(runtime, transport);
+
+        await executor.execute(
+            bulb,
+            parseEffectRequest({
+                effect: "christmas",
+                effect_palette_mode: "accent",
+                effect_mode: "sequence",
+            })!,
+            {randomFn: ZERO_RANDOM},
+        );
+
+        expect(transport.commands[0]!.payload.color).toEqual({r: 255, g: 0, b: 0});
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands[1]!.payload.color).toEqual({r: 0, g: 255, b: 0});
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands[2]!.payload.color).toEqual({r: 255, g: 200, b: 20});
+
+        // The second gold slot is a normal dwell on the same colour: no redundant command, no stall.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands).toHaveLength(4);
+        expect(transport.commands[3]!.payload.color).toEqual({r: 255, g: 0, b: 0});
+
+        executor.cancelEffectCycle();
+    });
+
     it("clamps effect_speed to its bounds", () => {
         expect(parseEffectRequest({effect: "prism", effect_speed: 100})!.effectSpeed).toBe(
             EFFECT_SPEED_LIMITS.MINUTES_MODE_MAX,
@@ -662,6 +694,7 @@ describe("Animated palette effects", () => {
             [{effect: "prism", effect_color: ["#ff0000", "not-a-colour"]}, "effect_color"],
             [{effect: "prism", effect_speed: "fast"}, "effect_speed"],
             [{effect: "prism", effect_mode: "rainbow"}, "effect_mode"],
+            [{effect: "prism", effect_palette_mode: "glow"}, "effect_palette_mode"],
         ];
 
         for (const [payload, setting] of cases) {
@@ -1207,6 +1240,55 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
+    it("restarts a sync_group schedule when effect_palette_mode changes", async () => {
+        const bulbA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const bulbB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const runtime = createMockRuntime([bulbA, bulbB]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "first"},
+                sync_groups: {tall_lamp: [bulbA.name, bulbB.name]},
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const pure = parseEffectRequest({effect: "christmas", effect_mode: "sequence"})!;
+        await executor.execute(bulbA, pure, {randomFn: ZERO_RANDOM});
+        await executor.execute(bulbB, pure, {randomFn: ZERO_RANDOM});
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands.slice(-2).map((cmd) => cmd.payload.color)).toEqual([
+            {r: 0, g: 255, b: 0},
+            {r: 0, g: 255, b: 0},
+        ]);
+
+        const accent = parseEffectRequest({
+            effect: "christmas",
+            effect_mode: "sequence",
+            effect_palette_mode: "accent",
+        })!;
+        await executor.execute(bulbA, accent, {randomFn: ZERO_RANDOM});
+        await executor.execute(bulbB, accent, {randomFn: ZERO_RANDOM});
+        // Both keep the current green, but the restarted sync schedule now uses the accent palette.
+        expect(transport.commands.slice(-2).map((cmd) => cmd.payload.color)).toEqual([
+            {r: 0, g: 255, b: 0},
+            {r: 0, g: 255, b: 0},
+        ]);
+
+        // Pure Christmas goes green to red; accent Christmas goes green to gold.
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(transport.commands.slice(-2).map((cmd) => cmd.payload.color)).toEqual([
+            {r: 255, g: 200, b: 20},
+            {r: 255, g: 200, b: 20},
+        ]);
+
+        executor.cancelEffectCycle();
+    });
+
     it("keeps all sync_group members aligned when all 4 bulbs are concurrently re-triggered", async () => {
         const tallA = createNewHueBulb("0x01", "Tall Lamp Center");
         const tallB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
@@ -1439,4 +1521,180 @@ describe("Animated palette effects", () => {
         executor.cancelEffectCycle();
     });
 
+    it("supports per-effect custom timing on PaletteCycleScheduler and respects speed scaling", async () => {
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(undefined, "error"));
+        const ticks: Array<{color: NormalizedColor; transition: number}> = [];
+        const policeTiming = EFFECT_DEFINITIONS.police.paletteCycle!.timing!;
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "police",
+            palette: EFFECT_DEFINITIONS.police.palette,
+            initialColor: normalizedColor([255, 0, 0]),
+            mode: "sequence",
+            timing: policeTiming,
+            onTick: async (color, transition) => {
+                ticks.push({color, transition});
+            },
+            randomFn: ZERO_RANDOM,
+        });
+
+        expect(scheduler.getTiming("0x01")).toMatchObject({
+            dwellSeconds: 1.5,
+            transitionSeconds: 0,
+        });
+
+        await vi.advanceTimersByTimeAsync(1499);
+        expect(ticks).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ticks).toEqual([{color: normalizedColor([0, 0, 255]), transition: 0}]);
+
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(ticks).toEqual([
+            {color: normalizedColor([0, 0, 255]), transition: 0},
+            {color: normalizedColor([255, 0, 0]), transition: 0},
+        ]);
+
+        // Speed 1 scales the dwell 4x faster (1500ms / 4 = 375ms); speed 0 scales 4x slower (6000ms).
+        ticks.length = 0;
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "police",
+            palette: EFFECT_DEFINITIONS.police.palette,
+            initialColor: normalizedColor([255, 0, 0]),
+            mode: "sequence",
+            speed: 1,
+            timing: policeTiming,
+            onTick: async (color, transition) => {
+                ticks.push({color, transition});
+            },
+            randomFn: ZERO_RANDOM,
+        });
+        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(0.38);
+        await vi.advanceTimersByTimeAsync(375);
+        expect(ticks).toHaveLength(1);
+
+        ticks.length = 0;
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "police",
+            palette: EFFECT_DEFINITIONS.police.palette,
+            initialColor: normalizedColor([255, 0, 0]),
+            mode: "sequence",
+            speed: 0,
+            timing: policeTiming,
+            onTick: async (color, transition) => {
+                ticks.push({color, transition});
+            },
+            randomFn: ZERO_RANDOM,
+        });
+        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(6);
+        await vi.advanceTimersByTimeAsync(5999);
+        expect(ticks).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ticks).toHaveLength(1);
+
+        scheduler.cancelAll();
+    });
+
+    it("executes police effect with brisk red/blue alternation and crisp 0s transitions", async () => {
+        const bulb = createNewHueBulb("0x01", "Porch");
+        const runtime = createMockRuntime([bulb]);
+        const transport = new RecordingTransport();
+        const executor = createExecutor(runtime, transport);
+
+        await executor.execute(bulb, parseEffectRequest({effect: "police"})!, {randomFn: ZERO_RANDOM});
+        expect(transport.commands).toHaveLength(1);
+        expect(transport.commands[0]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_hue_effect",
+            color: {r: 255, g: 0, b: 0},
+            brightness: 254,
+        });
+        expect(executor.getCycleTiming(bulb)).toMatchObject({
+            dwellSeconds: 1.5,
+            transitionSeconds: 0,
+        });
+
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(transport.commands).toHaveLength(2);
+        expect(transport.commands[1]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_hue_effect",
+            color: {r: 0, g: 0, b: 255},
+            brightness: 254,
+            transition: 0,
+        });
+
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(transport.commands).toHaveLength(3);
+        expect(transport.commands[2]!.payload).toEqual({
+            state: "ON",
+            effect: "stop_hue_effect",
+            color: {r: 255, g: 0, b: 0},
+            brightness: 254,
+            transition: 0,
+        });
+
+        executor.cancelEffectCycle();
+    });
+
+    it("keeps prism sync_groups synchronized and picks the least-used color in their area", async () => {
+        const tallA = createNewHueBulb("0x01", "Tall Lamp Center");
+        const tallB = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const roomLamp = createNewHueBulb("0x03", "Ikea Lamp");
+        const kitchenBulb = createNewHueBulb("0x04", "Kitchen Lamp");
+        const livingRoom = createMockGroup(1, "Living Room", [tallA, tallB, roomLamp]);
+        const runtime = createMockRuntime([tallA, tallB, roomLamp, kitchenBulb], [livingRoom]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "random"},
+                effect_group_mode: "individual_distinct",
+                sync_groups: {
+                    tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01"],
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        const prismPalette: readonly [number, number, number][] = [
+            [255, 0, 0], // red
+            [0, 255, 0], // green
+            [0, 0, 255], // blue
+        ];
+        const prismRequest = parseEffectRequest({
+            effect: "prism",
+            effect_color: prismPalette,
+        })!;
+
+        // Kitchen bulb holds blue globally outside Living Room.
+        await executor.execute(kitchenBulb, parseEffectRequest({effect: "prism", effect_color: [[0, 0, 255], [255, 0, 0]]})!, {
+            randomFn: ZERO_RANDOM,
+        });
+
+        // Start Living Room: tall_lamp syncs on red; roomLamp gets green.
+        await executor.execute(livingRoom, prismRequest, {randomFn: ZERO_RANDOM});
+        const initialLiving = transport.commands.slice(1);
+        expect(initialLiving).toHaveLength(3);
+        const initialByTarget = new Map(initialLiving.map((cmd) => [cmd.targetId, cmd.payload.color]));
+        expect(initialByTarget.get(tallA.ieeeAddr)).toEqual({r: 255, g: 0, b: 0});
+        expect(initialByTarget.get(tallB.ieeeAddr)).toEqual({r: 255, g: 0, b: 0});
+        expect(initialByTarget.get(roomLamp.ieeeAddr)).toEqual({r: 0, g: 255, b: 0});
+
+        // Wait just enough for one dwell; tall_lamp must pick blue (unused in Living Room)
+        // rather than green (already shown by roomLamp), even though blue is used in Kitchen.
+        transport.commands.length = 0;
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        const stepByTarget = new Map(transport.commands.map((cmd) => [cmd.targetId, cmd.payload.color]));
+        expect(stepByTarget.get(tallA.ieeeAddr)).toEqual({r: 0, g: 0, b: 255});
+        expect(stepByTarget.get(tallB.ieeeAddr)).toEqual({r: 0, g: 0, b: 255});
+
+        executor.cancelEffectCycle();
+    });
 });

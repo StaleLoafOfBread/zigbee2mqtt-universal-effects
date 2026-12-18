@@ -10,7 +10,7 @@ A TypeScript Zigbee2MQTT external extension providing a consistent, device-indep
 - **User Parameter Precedence**: Explicit user colors (RGB, XY, HS, hex, and color temperature), brightness, and transition always override effect defaults and disable random palette selection for that request.
 - **Group Optimization & Deduplication**: Partitions mixed groups into compatible execution sets, uses native Zigbee groupcast commands whenever safe, keeps random palette selection group-consistent by default, and eliminates redundant commands without breaking explicit restarts.
 - **Logical Effect State Normalization**: Preserves the user's requested logical effect in Home Assistant via Zigbee2MQTT's `adjustMessageBeforePublish` hook without mutating internal physical device state or causing MQTT loops.
-- **Animated Palettes, Nothing Else**: Every effect is a single static command except the twelve holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`), which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace, and `effect_overlay` layers a colour-modifiable native effect over a cycle (`hanukkah` defaults to `glisten` for its candle shimmer). No flickering, and no periodic colour or brightness updates for any other effect.
+- **Animated Palettes, Nothing Else**: Every effect is a single static command except the twelve holiday and spectrum palettes (`christmas`, `hanukkah`, `halloween`, `patriotic`, `easter`, `juneteenth`, `marine_corps`, `new_years`, `st_patricks`, `thanksgiving`, `valentines`, and `prism`), which cycle each bulb through a palette on its own random 1–30 minute schedule. `effect_color`, `effect_palette_mode`, `effect_speed`, and `effect_mode` let an automation supply any colour scheme at any pace, and `effect_overlay` layers a colour-modifiable native effect over a cycle (`hanukkah` defaults to `glisten` for its candle shimmer). No flickering, and no periodic colour or brightness updates for any other effect.
 
 ## Architecture & API Investigation
 
@@ -116,12 +116,13 @@ mosquitto_pub -t 'zigbee2mqtt/TV Lamp/universal_effect' \
   -m '{"effect": "prism", "effect_speed": 0.8, "effect_color": ["#ff2d55", [40, 90, 255], "#ffe066"]}'
 ```
 
-Every animated effect accepts the same three settings, so an automation can steer a built-in palette
+Every animated effect accepts the same settings, so an automation can steer a built-in palette
 as easily as `prism`:
 
 | Setting | Meaning |
 | --- | --- |
 | `effect_color` | 2–16 colours replacing the palette, each `[r, g, b]`, `{"r": 40, "g": 90, "b": 255}`, or a `#rrggbb` hex string. |
+| `effect_palette_mode` | `pure` (default) leaves the palette unchanged. `accent` adds white or gold when the palette has neither, or repeats an existing white/gold, and puts accent slots at the end until they equal all non-accent slots combined. `christmas` uses gold; other effects and custom palettes use white. For example, `patriotic` is red, white, blue in `pure` and red, blue, white, white in `accent`; `christmas` is red, green in `pure` and red, green, gold, gold in `accent`. |
 | `effect_speed` | Hue-style speed (`0`–`1`, default `0.5`): `0` is slowest, `1` is fastest. It scales the dwell and the fade — `0.5` keeps the 1–30 minute dwell and 15–30 second fade, `0` stretches them to a quarter speed, `1` runs them four times faster. Above `1` it is a special mode: the value is the dwell itself, in minutes (`2` steps every two minutes, up to `60`), with the fade held at its fastest. Out-of-range numbers are clamped. It only changes the extension's schedule and is never sent to the bulb. |
 | `effect_mode` | `random` (default) shows the palette colour the fewest bulbs in the room are currently showing — it counts live colours on every step, not a history, and a lone bulb's room is just itself — breaking ties randomly, so the group spreads across the palette; `sequence` walks the palette in order and wraps. Neither repeats the colour already showing. A group larger than its palette must reuse colours. |
 | `effect_overlay` | A colour-modifiable native effect layered over the cycle, such as `sunbeam`, `candle`, or `glisten`. Every step re-sends it with the new palette colour, so the bulb's own shimmer or flicker keeps running while the colour changes underneath. A bulb that advertises no such effect stops any running effect instead. `none` disables an effect's built-in overlay — `hanukkah` defaults to `glisten`. |

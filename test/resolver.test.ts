@@ -307,7 +307,7 @@ describe("Animated Palette Overlay Resolution", () => {
         expect(ikeaRes.plan.payload.effect_speed).toBeUndefined();
     });
 
-    it("layers hanukkah's default glisten overlay unless the request names another", () => {
+    it("runs hanukkah as a plain three-blue palette cycle by default and supports explicit overlays", () => {
         const hueCaps = discoverDeviceCapabilities(createNewHueBulb(), DEFAULT_CONFIG);
         const defaulted = resolveEffectForDevice(parseEffectRequest({effect: "hanukkah"})!, hueCaps, {
             config: DEFAULT_CONFIG,
@@ -316,8 +316,10 @@ describe("Animated Palette Overlay Resolution", () => {
         expect(defaulted.ok).toBe(true);
         if (!defaulted.ok) return;
         expect(defaulted.plan.renderingStrategy).toBe("basic_rgb");
-        expect(defaulted.plan.physicalEffect).toBe("glisten");
-        expect(defaulted.plan.payload.effect).toBe("glisten");
+        expect(defaulted.plan.physicalEffect).toBeNull();
+        expect(defaulted.plan.payload.effect).toBe("stop_hue_effect");
+        expect(defaulted.plan.payload.effect_speed).toBeUndefined();
+        expect(EFFECT_DEFINITIONS.hanukkah.palette).toHaveLength(3);
 
         const overridden = resolveEffectForDevice(
             parseEffectRequest({effect: "hanukkah", effect_overlay: "sunbeam"})!,
@@ -328,6 +330,7 @@ describe("Animated Palette Overlay Resolution", () => {
         expect(overridden.ok).toBe(true);
         if (!overridden.ok) return;
         expect(overridden.plan.payload.effect).toBe("sunbeam");
+        expect(overridden.plan.payload.effect_speed).toBeUndefined();
 
         const ikeaCaps = discoverDeviceCapabilities(createIkeaRgbBulb("0x01", "IKEA", []), DEFAULT_CONFIG);
         const plain = resolveEffectForDevice(parseEffectRequest({effect: "hanukkah"})!, ikeaCaps, {
@@ -340,23 +343,49 @@ describe("Animated Palette Overlay Resolution", () => {
         expect(plain.plan.payload.effect).toBeUndefined();
     });
 
-    it("turns hanukkah's default glisten overlay off with effect_overlay none", () => {
+    it("applies defaultOverlay and defaultOverlaySpeed from an effect definition unless overridden", () => {
         const hueCaps = discoverDeviceCapabilities(createNewHueBulb(), DEFAULT_CONFIG);
-        const res = resolveEffectForDevice(
+        const customDefinitions = {
+            ...EFFECT_DEFINITIONS,
+            hanukkah: {
+                ...EFFECT_DEFINITIONS.hanukkah,
+                paletteCycle: {trigger: "always" as const, defaultOverlay: "glisten", defaultOverlaySpeed: 0.75},
+            },
+        };
+
+        const defaulted = resolveEffectForDevice(parseEffectRequest({effect: "hanukkah"})!, hueCaps, {
+            config: DEFAULT_CONFIG,
+            effectDefinitions: customDefinitions,
+        });
+        expect(defaulted.ok).toBe(true);
+        if (!defaulted.ok) return;
+        expect(defaulted.plan.physicalEffect).toBe("glisten");
+        expect(defaulted.plan.payload.effect).toBe("glisten");
+        expect(defaulted.plan.payload.effect_speed).toBe(0.75);
+
+        const customSpeed = resolveEffectForDevice(
+            parseEffectRequest({effect: "hanukkah", effect_overlay_speed: 0.4})!,
+            hueCaps,
+            {config: DEFAULT_CONFIG, effectDefinitions: customDefinitions},
+        );
+        expect(customSpeed.ok).toBe(true);
+        if (!customSpeed.ok) return;
+        expect(customSpeed.plan.payload.effect).toBe("glisten");
+        expect(customSpeed.plan.payload.effect_speed).toBe(0.4);
+
+        const disabled = resolveEffectForDevice(
             parseEffectRequest({effect: "hanukkah", effect_overlay: "none"})!,
             hueCaps,
-            {config: DEFAULT_CONFIG},
+            {config: DEFAULT_CONFIG, effectDefinitions: customDefinitions},
         );
-
-        expect(res.ok).toBe(true);
-        if (!res.ok) return;
-        expect(res.plan.renderingStrategy).toBe("basic_rgb");
-        expect(res.plan.physicalEffect).toBeNull();
-        expect(res.plan.payload.effect).toBe("stop_hue_effect");
-        expect(res.plan.payload.effect_speed).toBeUndefined();
-        // The cycle still runs: the palette colour is sent, only the overlay is gone.
-        expect(res.plan.usesPaletteCycle).toBe(true);
-        expect(res.plan.payload.color).toBeDefined();
+        expect(disabled.ok).toBe(true);
+        if (!disabled.ok) return;
+        expect(disabled.plan.renderingStrategy).toBe("basic_rgb");
+        expect(disabled.plan.physicalEffect).toBeNull();
+        expect(disabled.plan.payload.effect).toBe("stop_hue_effect");
+        expect(disabled.plan.payload.effect_speed).toBeUndefined();
+        expect(disabled.plan.usesPaletteCycle).toBe(true);
+        expect(disabled.plan.payload.color).toBeDefined();
     });
 });
 

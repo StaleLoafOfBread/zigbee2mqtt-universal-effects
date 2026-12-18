@@ -370,7 +370,7 @@ describe("Logical Effect State Normalization", () => {
         if (!plan.ok) throw new Error("Expected plan");
 
         store.recordCommandPending(plan.plan, "c1", plan.plan.payload, 1000);
-        reconcileStateReport("0x01", {state: "ON", effect: "glisten"}, store, 1500);
+        reconcileStateReport("0x01", {state: "ON", effect: "none"}, store, 1500);
 
         // Brightness-only manual command keeps requested_effect and updates selected_brightness.
         const dimmed = reconcileManualCommand("0x01", {state: "ON", brightness: 120, transition: 0.5}, store, 2000);

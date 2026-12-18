@@ -38,8 +38,9 @@ lives in `src/constants/index.ts`.
   Thanksgiving ember `#c8190a` became `#d21100`. Only `blink`'s
   white skips saturation; the `patriotic` stripe is the legacy off-white `#ebf0ff`, which is still
   fully saturated in HSL.
-- A palette never names one colour twice. `glisten`'s two golds are an amber and a yellow-gold; the
-  legacy `st_patricks` and `valentines` tones stay as their source wrote them.
+- The catalog palettes never name one colour twice. Accent mode deliberately repeats accent slots at
+  runtime. `glisten`'s two golds are an amber and a yellow-gold; the legacy `st_patricks` and
+  `valentines` tones stay as their source wrote them.
 - Effects keep the brightness named by their default percentage: the palette colour is not dimmed to
   make an effect quiet, and the soft effects are soft through their light palette, not a dimmer
   colour.
@@ -80,6 +81,11 @@ lives in `src/constants/index.ts`.
   occupancy: the bulb is still on its old colour, so the same step is retried from there.
 - `effect_speed` from 0 to 1 scales both the dwell and the fade; above 1 it is a literal dwell in
   minutes and the fade stays at its fastest.
+- `effect_palette_mode` is `pure` (default) or `accent`. Accent mode keeps existing white/gold slots
+  or adds the effect's accent (`christmas` gold, default white), then repeats accent slots at the
+  end until they equal the non-accent slots combined. So `patriotic` becomes red, blue, white, white
+  and `christmas` becomes red, green, gold, gold. In `sequence` mode each repeated slot gets its own
+  dwell without sending a no-op colour command.
 
 ## Group execution
 
