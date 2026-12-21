@@ -303,8 +303,8 @@ export const EFFECT_CYCLE_TIMING = {
     /** Short bounds on the first dwell so a newly started cycle begins shifting colours quickly. */
     INITIAL_MIN_DWELL_MS: 10 * 1000,
     INITIAL_MAX_DWELL_MS: 30 * 1000,
-    MIN_TRANSITION_SECONDS: 15,
-    MAX_TRANSITION_SECONDS: 30,
+    MIN_TRANSITION_SECONDS: 1,
+    MAX_TRANSITION_SECONDS: 3,
     MILLISECONDS_PER_MINUTE: 60 * 1000,
     /** Short retry wait after a change is skipped to keep a colour present in the room. */
     SKIP_RETRY_DWELL_MS: 5 * 60 * 1000,
