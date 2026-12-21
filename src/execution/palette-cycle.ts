@@ -97,6 +97,20 @@ function pickIndex(count: number, randomFn: () => number): number {
     return Math.min(count - 1, Math.floor(clampUnitInterval(randomFn()) * count));
 }
 
+function resolveInitialDwellMs(cycle: ActivePaletteCycle): number | undefined {
+    if (cycle.minuteDwellMs !== undefined) {
+        return undefined;
+    }
+    const maxInitialDwellMs = Math.max(
+        cycle.timing.minDwellMs,
+        Math.min(cycle.timing.maxDwellMs, EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS),
+    );
+    return Math.round(
+        randomBetween(cycle.timing.minDwellMs, maxInitialDwellMs, cycle.randomFn) /
+            cycle.speedFactor,
+    );
+}
+
 /**
  * How many of `colorsInUse` currently show each palette entry, indexed like the palette. Matching
  * is approximate, so a reported colour a few steps off still counts for the palette colour it is
@@ -303,7 +317,7 @@ export class PaletteCycleScheduler {
             nextChangeAt: "",
         };
         this.cycles.set(options.deviceId, cycle);
-        this.arm(cycle);
+        this.arm(cycle, resolveInitialDwellMs(cycle));
         this.diagnostics.debug(`Palette cycle (${options.effectName}) started for '${options.deviceId}'.`);
     }
 

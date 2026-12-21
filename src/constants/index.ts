@@ -287,6 +287,8 @@ export const EFFECT_CYCLE_ATTRIBUTES = {
 export const EFFECT_CYCLE_TIMING = {
     MIN_DWELL_MS: 60 * 1000,
     MAX_DWELL_MS: 30 * 60 * 1000,
+    /** Upper bound on the first dwell so a newly started cycle begins shifting colours quickly. */
+    INITIAL_MAX_DWELL_MS: 3 * 60 * 1000,
     MIN_TRANSITION_SECONDS: 15,
     MAX_TRANSITION_SECONDS: 30,
     MILLISECONDS_PER_MINUTE: 60 * 1000,

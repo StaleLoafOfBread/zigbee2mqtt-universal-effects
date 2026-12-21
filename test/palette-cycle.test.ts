@@ -1697,4 +1697,78 @@ describe("Animated palette effects", () => {
 
         executor.cancelEffectCycle();
     });
+
+    it("caps the first dwell to INITIAL_MAX_DWELL_MS while subsequent dwells use the full range", async () => {
+        const runtime = createMockRuntime([]);
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(runtime.logger, "error"));
+        const ticks: Array<{color: NormalizedColor; transitionSeconds: number}> = [];
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "christmas",
+            palette: EFFECT_DEFINITIONS.christmas.palette,
+            initialColor: CHRISTMAS_RED,
+            randomFn: () => 1,
+            onTick: async (color, transitionSeconds) => {
+                ticks.push({color, transitionSeconds});
+            },
+        });
+
+        expect(scheduler.getTiming("0x01")?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS / 1000,
+        );
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS - 1);
+        expect(ticks).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ticks).toHaveLength(1);
+        expect(scheduler.getTiming("0x01")?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 1000,
+        );
+
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS - 1);
+        expect(ticks).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(ticks).toHaveLength(2);
+
+        scheduler.cancelAll();
+    });
+
+    it("scales the first dwell with effect_speed and preserves explicit minute-mode dwell", () => {
+        const runtime = createMockRuntime([]);
+        const scheduler = new PaletteCycleScheduler(new DiagnosticLogger(runtime.logger, "error"));
+
+        scheduler.start({
+            deviceId: "0x01",
+            effectName: "christmas",
+            palette: EFFECT_DEFINITIONS.christmas.palette,
+            initialColor: CHRISTMAS_RED,
+            speed: EFFECT_SPEED_LIMITS.MAX,
+            randomFn: () => 1,
+            onTick: async () => {},
+        });
+
+        expect(scheduler.getTiming("0x01")?.dwellSeconds).toBe(
+            Math.round(
+                EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS /
+                    resolveCycleSpeedFactor(EFFECT_SPEED_LIMITS.MAX),
+            ) / 1000,
+        );
+
+        scheduler.start({
+            deviceId: "0x02",
+            effectName: "christmas",
+            palette: EFFECT_DEFINITIONS.christmas.palette,
+            initialColor: CHRISTMAS_RED,
+            speed: 10,
+            randomFn: () => 1,
+            onTick: async () => {},
+        });
+
+        expect(scheduler.getTiming("0x02")?.dwellSeconds).toBe(10 * 60);
+
+        scheduler.cancelAll();
+    });
 });
