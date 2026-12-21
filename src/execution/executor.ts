@@ -1388,10 +1388,7 @@ export class EffectExecutor {
                     if (request.effectPaletteMode === "accent") {
                         const preserveChance =
                             PALETTE_ACCENT_PRESERVE_CHANCES[
-                                Math.min(
-                                    accentCandidateIndex,
-                                    PALETTE_ACCENT_PRESERVE_CHANCES.length - 1,
-                                )
+                                accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
                             ]!;
                         accentCandidateIndex += 1;
                         shouldPreserve = randomFn() < preserveChance;
