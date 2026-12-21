@@ -598,6 +598,7 @@ export class EffectExecutor {
             readonly groupMode?: GroupEffectMode;
             readonly targetGroup?: Z2MGroup;
             readonly deviceSyncIds?: ReadonlyMap<string, string>;
+            readonly paletteModeSwapDeviceIds?: ReadonlySet<string>;
         } = {},
     ): void {
         const succeeded = results.some((result) => result.success);
@@ -688,6 +689,7 @@ export class EffectExecutor {
                 randomFn,
                 getAreaColorsInUse(syncAreaMemberIds),
                 globalColorsInUse,
+                options.paletteModeSwapDeviceIds,
             );
         }
 
@@ -742,6 +744,7 @@ export class EffectExecutor {
                 timing: effectDef.paletteCycle?.timing,
                 colorsInUse,
                 globalColorsInUse,
+                useShortInitialDwell: !options.paletteModeSwapDeviceIds?.has(plan.deviceId),
                 onTick: (color, transitionSeconds) => this.applyCycleColor(plan, color, transitionSeconds),
                 randomFn,
                 nextIndexPicker:
@@ -941,6 +944,7 @@ export class EffectExecutor {
         randomFn: () => number,
         areaColorsInUse: () => readonly NormalizedColor[],
         globalColorsInUse: () => readonly NormalizedColor[],
+        paletteModeSwapDeviceIds?: ReadonlySet<string>,
     ): void {
         const syncPlans = plans.filter(
             (plan) =>
@@ -1016,6 +1020,7 @@ export class EffectExecutor {
             timing: effectDef.paletteCycle?.timing,
             colorsInUse: areaColorsInUse,
             globalColorsInUse,
+            useShortInitialDwell: !syncPlans.some((plan) => paletteModeSwapDeviceIds?.has(plan.deviceId)),
             onTick: (color, transitionSeconds) => this.applySyncCycleColor(syncState, color, transitionSeconds),
             randomFn,
         });
@@ -1365,10 +1370,12 @@ export class EffectExecutor {
         const availableGroups = [...this.deps.zigbee.groupsIterator()];
         const targetDevices: Z2MDevice[] = isGroup ? [...entity.membersDevices()] : [entity];
 
-        // Capture each device's prior cycle colour and palette mode before cancelling so re-applying
-        // an animated effect keeps bulbs on the palette colour they are already showing.
+        // Capture each device's prior cycle colour, effect, and palette mode before cancelling so
+        // re-applying an animated effect keeps bulbs on the palette colour they are already showing
+        // and uses a normal dwell when merely toggling pure/accent.
         const priorCycleColors = new Map<string, NormalizedColor>();
         const priorPaletteModes = new Map<string, EffectPaletteMode>();
+        const priorEffectNames = new Map<string, UniversalEffectName>();
         for (const device of targetDevices) {
             const existingColor = this.cycleColors.get(device.ieeeAddr);
             if (existingColor !== undefined) {
@@ -1377,6 +1384,7 @@ export class EffectExecutor {
             const existingTiming = this.paletteCycles.getTiming(device.ieeeAddr);
             if (existingTiming !== undefined) {
                 priorPaletteModes.set(device.ieeeAddr, existingTiming.paletteMode);
+                priorEffectNames.set(device.ieeeAddr, existingTiming.effectName);
             } else {
                 for (const syncState of this.syncCycles.values()) {
                     if (!syncState.members.has(device.ieeeAddr)) {
@@ -1385,12 +1393,25 @@ export class EffectExecutor {
                     const syncTiming = this.paletteCycles.getTiming(syncState.cycleKey);
                     if (syncTiming !== undefined) {
                         priorPaletteModes.set(device.ieeeAddr, syncTiming.paletteMode);
+                        priorEffectNames.set(device.ieeeAddr, syncTiming.effectName);
                     }
                     break;
                 }
             }
             this.cancelEffectCycle(device.ieeeAddr);
             this.deps.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
+        }
+
+        const requestedPaletteMode = request.effectPaletteMode ?? "pure";
+        const paletteModeSwapDeviceIds = new Set<string>();
+        for (const device of targetDevices) {
+            if (
+                priorEffectNames.get(device.ieeeAddr) === request.effect &&
+                priorPaletteModes.get(device.ieeeAddr) !== undefined &&
+                priorPaletteModes.get(device.ieeeAddr) !== requestedPaletteMode
+            ) {
+                paletteModeSwapDeviceIds.add(device.ieeeAddr);
+            }
         }
 
         const unavailableDeviceIds: string[] = [];
@@ -1754,6 +1775,7 @@ export class EffectExecutor {
                 groupMode,
                 targetGroup,
                 deviceSyncIds,
+                paletteModeSwapDeviceIds,
             });
         } finally {
             for (const {key, entry} of acquiredSyncEntries) {

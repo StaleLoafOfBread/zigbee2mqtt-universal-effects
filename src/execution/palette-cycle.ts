@@ -52,9 +52,11 @@ export interface PaletteCycleStartOptions {
     readonly onTick: PaletteCycleTickHandler;
     readonly randomFn?: () => number;
     readonly nextIndexPicker?: PaletteCycleIndexPicker;
+    readonly useShortInitialDwell?: boolean;
 }
 
 export interface PaletteCycleTimingInfo {
+    readonly effectName: UniversalEffectName;
     readonly dwellSeconds: number;
     readonly transitionSeconds: number;
     readonly nextChangeAt: string;
@@ -280,6 +282,7 @@ export class PaletteCycleScheduler {
             return undefined;
         }
         return {
+            effectName: cycle.effectName,
             dwellSeconds: cycle.dwellSeconds,
             transitionSeconds: cycle.transitionSeconds,
             nextChangeAt: cycle.nextChangeAt,
@@ -324,7 +327,7 @@ export class PaletteCycleScheduler {
             nextChangeAt: "",
         };
         this.cycles.set(options.deviceId, cycle);
-        this.arm(cycle, resolveInitialDwellMs(cycle));
+        this.arm(cycle, options.useShortInitialDwell === false ? undefined : resolveInitialDwellMs(cycle));
         this.diagnostics.debug(`Palette cycle (${options.effectName}) started for '${options.deviceId}'.`);
     }
 

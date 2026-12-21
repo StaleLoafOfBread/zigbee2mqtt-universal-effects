@@ -2086,4 +2086,41 @@ describe("Animated palette effects", () => {
 
         executor.cancelEffectCycle();
     });
+
+    it("uses the normal dwell instead of the short initial dwell when swapping pure and accent", async () => {
+        const bulb = createNewHueBulb("0x01", "Living Room Lamp");
+        const runtime = createMockRuntime([bulb]);
+        const transport = new RecordingTransport();
+        const executor = createExecutor(runtime, transport);
+
+        const pureChristmas = parseEffectRequest({effect: "christmas", effect_palette_mode: "pure"})!;
+        const accentChristmas = parseEffectRequest({effect: "christmas", effect_palette_mode: "accent"})!;
+        const halloween = parseEffectRequest({effect: "halloween", effect_palette_mode: "pure"})!;
+
+        // Fresh start uses the short initial dwell (max 30s).
+        await executor.execute(bulb, pureChristmas, {randomFn: () => 1});
+        expect(executor.getCycleTiming(bulb)?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS / 1000,
+        );
+
+        // Switching pure -> accent on the same effect uses the normal dwell (max 1800s).
+        await executor.execute(bulb, accentChristmas, {randomFn: () => 1});
+        expect(executor.getCycleTiming(bulb)?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 1000,
+        );
+
+        // Switching accent -> pure on the same effect also uses the normal dwell.
+        await executor.execute(bulb, pureChristmas, {randomFn: () => 1});
+        expect(executor.getCycleTiming(bulb)?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.MAX_DWELL_MS / 1000,
+        );
+
+        // Switching to a different effect uses the short initial dwell again.
+        await executor.execute(bulb, halloween, {randomFn: () => 1});
+        expect(executor.getCycleTiming(bulb)?.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS / 1000,
+        );
+
+        executor.cancelEffectCycle();
+    });
 });
