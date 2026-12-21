@@ -37,6 +37,7 @@ export interface DeviceOverrideConfig {
     readonly supports_color_temp?: boolean;
     readonly supports_brightness?: boolean;
     readonly palette_selection?: Partial<PaletteSelectionConfig>;
+    readonly main_bulb?: boolean;
 }
 
 export interface UniversalEffectsConfig {

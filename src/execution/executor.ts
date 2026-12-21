@@ -1257,6 +1257,15 @@ export class EffectExecutor {
         return palette[pickedIndex];
     }
 
+    private isMainBulb(device: Z2MDevice): boolean {
+        return (
+            getUserDeviceOverride(
+                {deviceId: device.ieeeAddr, friendlyName: device.name},
+                this.deps.config,
+            )?.main_bulb === true
+        );
+    }
+
     private selectAccentPaletteColor(
         request: EffectRequestParameters,
         randomFn: () => number,
@@ -1341,6 +1350,17 @@ export class EffectExecutor {
             const existingTiming = this.paletteCycles.getTiming(device.ieeeAddr);
             if (existingTiming !== undefined) {
                 priorPaletteModes.set(device.ieeeAddr, existingTiming.paletteMode);
+            } else {
+                for (const syncState of this.syncCycles.values()) {
+                    if (!syncState.members.has(device.ieeeAddr)) {
+                        continue;
+                    }
+                    const syncTiming = this.paletteCycles.getTiming(syncState.cycleKey);
+                    if (syncTiming !== undefined) {
+                        priorPaletteModes.set(device.ieeeAddr, syncTiming.paletteMode);
+                    }
+                    break;
+                }
             }
             this.cancelEffectCycle(device.ieeeAddr);
             this.deps.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
@@ -1428,89 +1448,126 @@ export class EffectExecutor {
                         existingSyncColor === undefined
                             ? this.matchExistingPaletteColor(device.ieeeAddr, request, getPhysicalState, priorCycleColors)
                             : undefined;
-                    preselectedColor =
-                        existingSyncColor ??
-                        matchedExisting ??
-                        this.selectAreaAwareSingleColor(
-                            device,
-                            capabilities,
-                            request,
-                            availableGroups,
-                            groupPalette.strategy,
-                            randomFn,
-                        );
+                    if (existingSyncColor !== undefined) {
+                        preselectedColor = existingSyncColor;
+                    } else if (request.effectPaletteMode === "accent" && this.isMainBulb(device)) {
+                        preselectedColor =
+                            this.selectAccentPaletteColor(request, randomFn) ??
+                            matchedExisting ??
+                            this.selectAreaAwareSingleColor(
+                                device,
+                                capabilities,
+                                request,
+                                availableGroups,
+                                groupPalette.strategy,
+                                randomFn,
+                            );
+                    } else if (
+                        matchedExisting !== undefined &&
+                        (request.effectPaletteMode ?? "pure") === "pure" &&
+                        priorPaletteModes.get(device.ieeeAddr) === "accent" &&
+                        isNormalizedAccentColor(matchedExisting)
+                    ) {
+                        const areaColors = [...syncedPlans, ...nonSyncedPlans]
+                            .map((plan) => plan.selectedColor)
+                            .filter((color): color is NormalizedColor => color !== undefined);
+                        const globalColors = [...this.cycleColors.values(), ...areaColors];
+                        preselectedColor =
+                            this.selectNonAccentPaletteColor(request, areaColors, globalColors, randomFn) ??
+                            matchedExisting;
+                    } else {
+                        preselectedColor =
+                            matchedExisting ??
+                            this.selectAreaAwareSingleColor(
+                                device,
+                                capabilities,
+                                request,
+                                availableGroups,
+                                groupPalette.strategy,
+                                randomFn,
+                            );
+                    }
                 } else if (preselectedColor === undefined) {
-                    const matchedExisting = this.matchExistingPaletteColor(
-                        device.ieeeAddr,
-                        request,
-                        getPhysicalState,
-                        priorCycleColors,
-                    );
-                    if (matchedExisting !== undefined) {
-                        const enteringAccent =
-                            request.effectPaletteMode === "accent" &&
-                            priorPaletteModes.get(device.ieeeAddr) !== "accent";
-                        const leavingAccent =
-                            (request.effectPaletteMode ?? "pure") === "pure" &&
-                            priorPaletteModes.get(device.ieeeAddr) === "accent" &&
-                            isNormalizedAccentColor(matchedExisting);
-                        if (enteringAccent) {
-                            const preserveChance =
-                                PALETTE_ACCENT_PRESERVE_CHANCES[
-                                    accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
-                                ]!;
-                            accentCandidateIndex += 1;
-                            if (randomFn() < preserveChance) {
-                                preselectedColor = matchedExisting;
-                                preservedDeviceIds.add(device.ieeeAddr);
-                            } else {
-                                const accentColor = this.selectAccentPaletteColor(request, randomFn);
-                                if (accentColor !== undefined) {
-                                    preselectedColor = accentColor;
-                                    preservedDeviceIds.add(device.ieeeAddr);
-                                }
-                            }
-                        } else if (leavingAccent) {
-                            const preserveChance =
-                                PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES[
-                                    Math.min(
-                                        pureFromAccentIndex,
-                                        PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES.length - 1,
-                                    )
-                                ]!;
-                            pureFromAccentIndex += 1;
-                            if (randomFn() < preserveChance) {
-                                preselectedColor = matchedExisting;
-                                preservedDeviceIds.add(device.ieeeAddr);
-                            } else {
-                                const areaColors = [...syncedPlans, ...nonSyncedPlans]
-                                    .map((plan) => plan.selectedColor)
-                                    .filter((color): color is NormalizedColor => color !== undefined);
-                                const globalColors = [...this.cycleColors.values(), ...areaColors];
-                                const nonAccentColor = this.selectNonAccentPaletteColor(
-                                    request,
-                                    areaColors,
-                                    globalColors,
-                                    randomFn,
-                                );
-                                if (nonAccentColor !== undefined) {
-                                    preselectedColor = nonAccentColor;
-                                    preservedDeviceIds.add(device.ieeeAddr);
-                                }
-                            }
-                        } else {
-                            preselectedColor = matchedExisting;
-                            preservedDeviceIds.add(device.ieeeAddr);
-                        }
-                    } else if (!targetGroup) {
-                        preselectedColor = this.selectAreaAwareSingleColor(
-                            device,
-                            capabilities,
+                    const mainBulbAccentColor =
+                        request.effectPaletteMode === "accent" && this.isMainBulb(device)
+                            ? this.selectAccentPaletteColor(request, randomFn)
+                            : undefined;
+                    if (mainBulbAccentColor !== undefined) {
+                        preselectedColor = mainBulbAccentColor;
+                        preservedDeviceIds.add(device.ieeeAddr);
+                    } else {
+                        const matchedExisting = this.matchExistingPaletteColor(
+                            device.ieeeAddr,
                             request,
-                            availableGroups,
-                            groupPalette.strategy,
-                            randomFn,
+                            getPhysicalState,
+                            priorCycleColors,
                         );
+                        if (matchedExisting !== undefined) {
+                            const enteringAccent =
+                                request.effectPaletteMode === "accent" &&
+                                priorPaletteModes.get(device.ieeeAddr) !== "accent";
+                            const leavingAccent =
+                                (request.effectPaletteMode ?? "pure") === "pure" &&
+                                priorPaletteModes.get(device.ieeeAddr) === "accent" &&
+                                isNormalizedAccentColor(matchedExisting);
+                            if (enteringAccent) {
+                                const preserveChance =
+                                    PALETTE_ACCENT_PRESERVE_CHANCES[
+                                        accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
+                                    ]!;
+                                accentCandidateIndex += 1;
+                                if (randomFn() < preserveChance) {
+                                    preselectedColor = matchedExisting;
+                                    preservedDeviceIds.add(device.ieeeAddr);
+                                } else {
+                                    const accentColor = this.selectAccentPaletteColor(request, randomFn);
+                                    if (accentColor !== undefined) {
+                                        preselectedColor = accentColor;
+                                        preservedDeviceIds.add(device.ieeeAddr);
+                                    }
+                                }
+                            } else if (leavingAccent) {
+                                const preserveChance =
+                                    PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES[
+                                        Math.min(
+                                            pureFromAccentIndex,
+                                            PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES.length - 1,
+                                        )
+                                    ]!;
+                                pureFromAccentIndex += 1;
+                                if (randomFn() < preserveChance) {
+                                    preselectedColor = matchedExisting;
+                                    preservedDeviceIds.add(device.ieeeAddr);
+                                } else {
+                                    const areaColors = [...syncedPlans, ...nonSyncedPlans]
+                                        .map((plan) => plan.selectedColor)
+                                        .filter((color): color is NormalizedColor => color !== undefined);
+                                    const globalColors = [...this.cycleColors.values(), ...areaColors];
+                                    const nonAccentColor = this.selectNonAccentPaletteColor(
+                                        request,
+                                        areaColors,
+                                        globalColors,
+                                        randomFn,
+                                    );
+                                    if (nonAccentColor !== undefined) {
+                                        preselectedColor = nonAccentColor;
+                                        preservedDeviceIds.add(device.ieeeAddr);
+                                    }
+                                }
+                            } else {
+                                preselectedColor = matchedExisting;
+                                preservedDeviceIds.add(device.ieeeAddr);
+                            }
+                        } else if (!targetGroup) {
+                            preselectedColor = this.selectAreaAwareSingleColor(
+                                device,
+                                capabilities,
+                                request,
+                                availableGroups,
+                                groupPalette.strategy,
+                                randomFn,
+                            );
+                        }
                     }
                 }
 

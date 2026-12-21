@@ -102,6 +102,7 @@ function sanitizeDeviceOverride(raw: unknown): DeviceOverrideConfig | undefined 
         ...(typeof raw.supports_color_temp === "boolean" ? {supports_color_temp: raw.supports_color_temp} : {}),
         ...(typeof raw.supports_brightness === "boolean" ? {supports_brightness: raw.supports_brightness} : {}),
         ...(paletteSelection ? {palette_selection: paletteSelection} : {}),
+        ...(typeof raw.main_bulb === "boolean" ? {main_bulb: raw.main_bulb} : {}),
     };
 }
 

@@ -1843,4 +1843,122 @@ describe("Animated palette effects", () => {
             executor.cancelEffectCycle();
         }
     });
+
+    it("always assigns accent colour (100%) to non-synced main_bulb devices in accent mode", async () => {
+        const mainBulb = createNewHueBulb("0x01", "Main Lamp");
+        const palette: readonly [number, number, number][] = [
+            [148, 27, 12],
+            [235, 177, 19], // gold
+            [0, 86, 45],
+        ];
+        const gold = {format: "rgb", value: {r: 235, g: 177, b: 19}} as const;
+        const red = {format: "rgb", value: {r: 148, g: 27, b: 12}} as const;
+        const pureReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "pure",
+            effect_color: palette,
+        })!;
+        const accentReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "accent",
+            effect_color: palette,
+        })!;
+
+        const runtime = createMockRuntime([mainBulb]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "first"},
+                device_overrides: {"Main Lamp": {main_bulb: true}},
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        // Fresh start in accent mode always gets gold.
+        runtime.physicalStates.set(mainBulb.ieeeAddr, {state: "ON", color: red.value});
+        const freshReport = await executor.execute(mainBulb, accentReq, {randomFn: ZERO_RANDOM});
+        expect(freshReport.resolvedPlans[0]?.selectedColor).toEqual(gold);
+
+        // Switching from pure (red) to accent also always gets gold.
+        await executor.execute(mainBulb, pureReq, {randomFn: ZERO_RANDOM});
+        runtime.physicalStates.set(mainBulb.ieeeAddr, {state: "ON", color: red.value});
+        const swapReport = await executor.execute(mainBulb, accentReq, {randomFn: ZERO_RANDOM});
+        expect(swapReport.resolvedPlans[0]?.selectedColor).toEqual(gold);
+
+        executor.cancelEffectCycle();
+    });
+
+    it("always assigns accent colour (100%) to synced main_bulb group members and shifts off on pure", async () => {
+        const tallCenter = createNewHueBulb("0x01", "Tall Lamp Center");
+        const tallOuter1 = createNewHueBulb("0x02", "Tall Lamp Outer 01");
+        const tallOuter2 = createNewHueBulb("0x03", "Tall Lamp Outer 02");
+        const tallOuter3 = createNewHueBulb("0x04", "Tall Lamp Outer 03");
+        const group = createMockGroup(20, "Tall Lamp", [tallCenter, tallOuter1, tallOuter2, tallOuter3]);
+        const palette: readonly [number, number, number][] = [
+            [148, 27, 12],
+            [235, 177, 19], // gold
+            [0, 86, 45],
+        ];
+        const gold = {format: "rgb", value: {r: 235, g: 177, b: 19}} as const;
+        const red = {format: "rgb", value: {r: 148, g: 27, b: 12}} as const;
+        const pureReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "pure",
+            effect_color: palette,
+        })!;
+        const accentReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "accent",
+            effect_color: palette,
+        })!;
+
+        const runtime = createMockRuntime([tallCenter, tallOuter1, tallOuter2, tallOuter3], [group]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "first"},
+                sync_groups: {
+                    tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01", "Tall Lamp Outer 02", "Tall Lamp Outer 03"],
+                },
+                device_overrides: {
+                    "Tall Lamp Center": {main_bulb: true},
+                    "Tall Lamp Outer 01": {main_bulb: true},
+                    "Tall Lamp Outer 02": {main_bulb: true},
+                    "Tall Lamp Outer 03": {main_bulb: true},
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        // Start in pure mode on red.
+        for (const bulb of [tallCenter, tallOuter1, tallOuter2, tallOuter3]) {
+            runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: red.value});
+        }
+        await executor.execute(group, pureReq, {randomFn: ZERO_RANDOM});
+
+        // Switching to accent puts every synced Tall Lamp bulb on gold (100%).
+        const accentReport = await executor.execute(group, accentReq, {randomFn: ZERO_RANDOM});
+        for (const plan of accentReport.resolvedPlans) {
+            expect(plan.selectedColor).toEqual(gold);
+        }
+
+        // Switching back to pure shifts the synced Tall Lamp bulbs off gold to a non-accent colour.
+        for (const bulb of [tallCenter, tallOuter1, tallOuter2, tallOuter3]) {
+            runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: gold.value});
+        }
+        const backToPureReport = await executor.execute(group, pureReq, {randomFn: ZERO_RANDOM});
+        for (const plan of backToPureReport.resolvedPlans) {
+            expect(plan.selectedColor).not.toEqual(gold);
+        }
+
+        executor.cancelEffectCycle();
+    });
 });
