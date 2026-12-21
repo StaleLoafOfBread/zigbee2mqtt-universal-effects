@@ -1527,15 +1527,19 @@ export class EffectExecutor {
                                     }
                                 }
                             } else if (leavingAccent) {
-                                const preserveChance =
-                                    PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES[
-                                        Math.min(
-                                            pureFromAccentIndex,
-                                            PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES.length - 1,
-                                        )
-                                    ]!;
-                                pureFromAccentIndex += 1;
-                                if (randomFn() < preserveChance) {
+                                let shouldPreserve = false;
+                                if (!this.isMainBulb(device)) {
+                                    const preserveChance =
+                                        PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES[
+                                            Math.min(
+                                                pureFromAccentIndex,
+                                                PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES.length - 1,
+                                            )
+                                        ]!;
+                                    pureFromAccentIndex += 1;
+                                    shouldPreserve = randomFn() < preserveChance;
+                                }
+                                if (shouldPreserve) {
                                     preselectedColor = matchedExisting;
                                     preservedDeviceIds.add(device.ieeeAddr);
                                 } else {

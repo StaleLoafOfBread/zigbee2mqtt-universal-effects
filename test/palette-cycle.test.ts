@@ -1963,4 +1963,57 @@ describe("Animated palette effects", () => {
 
         executor.cancelEffectCycle();
     });
+
+    it("always shifts non-synced main_bulb devices off gold/white (100%) on accent-to-pure swap", async () => {
+        const mainA = createNewHueBulb("0x01", "Main Lamp A");
+        const mainB = createNewHueBulb("0x02", "Main Lamp B");
+        const group = createMockGroup(21, "Main Lamps", [mainA, mainB]);
+        const palette: readonly [number, number, number][] = [
+            [148, 27, 12],
+            [235, 177, 19], // gold
+            [0, 86, 45],
+        ];
+        const gold = {format: "rgb", value: {r: 235, g: 177, b: 19}} as const;
+        const accentReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "accent",
+            effect_color: palette,
+        })!;
+        const pureReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "pure",
+            effect_color: palette,
+        })!;
+
+        const runtime = createMockRuntime([mainA, mainB], [group]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "first"},
+                device_overrides: {
+                    "Main Lamp A": {main_bulb: true},
+                    "Main Lamp B": {main_bulb: true},
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(group, accentReq, {randomFn: ZERO_RANDOM});
+        for (const bulb of [mainA, mainB]) {
+            runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: gold.value});
+        }
+
+        // Even with randomFn = 0 (which would normally preserve the 2nd bulb at 25%), both
+        // main_bulb devices must shift off gold to non-accent colours.
+        const report = await executor.execute(group, pureReq, {randomFn: ZERO_RANDOM});
+        for (const plan of report.resolvedPlans) {
+            expect(plan.selectedColor).not.toEqual(gold);
+        }
+
+        executor.cancelEffectCycle();
+    });
 });
