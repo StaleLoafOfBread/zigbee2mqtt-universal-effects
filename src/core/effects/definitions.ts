@@ -108,7 +108,7 @@ function isGoldAccentSlot([red, green, blue]: RgbTuple): boolean {
     );
 }
 
-function isAccentSlot(color: RgbTuple): boolean {
+export function isAccentSlot(color: RgbTuple): boolean {
     return isWhiteAccentSlot(color) || isGoldAccentSlot(color);
 }
 

@@ -34,6 +34,7 @@ export {
     getEffectDefinition,
     getUniversalEffectsList,
     hasPaletteCycle,
+    isAccentSlot,
     isAnimatedEffect,
     isUniversalEffect,
     resolveEffectCyclePalette,

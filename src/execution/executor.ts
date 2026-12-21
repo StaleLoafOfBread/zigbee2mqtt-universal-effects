@@ -4,6 +4,7 @@ import {
     getEffectDefinition,
     getUserDeviceOverride,
     hasPaletteCycle,
+    isAccentSlot,
     resolveEffectCyclePalette,
     shareEffectCommandCompatibility,
 } from "../core/index.js";
@@ -28,6 +29,7 @@ import type {CompatibilityOverrideRule, DeviceCapabilities} from "../types/capab
 import type {UniversalEffectsConfig} from "../types/config.js";
 import type {
     EffectDefinition,
+    EffectPaletteMode,
     EffectRequestParameters,
     GroupEffectMode,
     NormalizedColor,
@@ -1250,6 +1252,25 @@ export class EffectExecutor {
         return palette[pickedIndex];
     }
 
+    private selectAccentPaletteColor(
+        request: EffectRequestParameters,
+        randomFn: () => number,
+    ): NormalizedColor | undefined {
+        const effectDef = getEffectDefinition(request.effect, this.deps.effectDefinitions);
+        if (!effectDef) {
+            return undefined;
+        }
+        const accentColors = resolveEffectCyclePalette(effectDef, request).filter(isAccentSlot);
+        if (accentColors.length === 0) {
+            return undefined;
+        }
+        const index = Math.min(
+            accentColors.length - 1,
+            Math.floor(Math.max(0, Math.min(1, randomFn())) * accentColors.length),
+        );
+        return normalizeCyclePalette(accentColors)[index];
+    }
+
     private matchExistingPaletteColor(
         deviceId: string,
         request: EffectRequestParameters,
@@ -1282,13 +1303,18 @@ export class EffectExecutor {
         const availableGroups = [...this.deps.zigbee.groupsIterator()];
         const targetDevices: Z2MDevice[] = isGroup ? [...entity.membersDevices()] : [entity];
 
-        // Capture each device's prior cycle colour before cancelling so re-applying an animated
-        // effect keeps bulbs on the palette colour they are already showing.
+        // Capture each device's prior cycle colour and palette mode before cancelling so re-applying
+        // an animated effect keeps bulbs on the palette colour they are already showing.
         const priorCycleColors = new Map<string, NormalizedColor>();
+        const priorPaletteModes = new Map<string, EffectPaletteMode>();
         for (const device of targetDevices) {
             const existingColor = this.cycleColors.get(device.ieeeAddr);
             if (existingColor !== undefined) {
                 priorCycleColors.set(device.ieeeAddr, existingColor);
+            }
+            const existingTiming = this.paletteCycles.getTiming(device.ieeeAddr);
+            if (existingTiming !== undefined) {
+                priorPaletteModes.set(device.ieeeAddr, existingTiming.paletteMode);
             }
             this.cancelEffectCycle(device.ieeeAddr);
             this.deps.stateStore.clearDeferredBrightnessRestore(device.ieeeAddr);
@@ -1387,26 +1413,35 @@ export class EffectExecutor {
                             randomFn,
                         );
                 } else if (preselectedColor === undefined) {
-                    let shouldPreserve = true;
-                    if (request.effectPaletteMode === "accent") {
-                        const preserveChance =
-                            PALETTE_ACCENT_PRESERVE_CHANCES[
-                                accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
-                            ]!;
-                        accentCandidateIndex += 1;
-                        shouldPreserve = randomFn() < preserveChance;
-                    }
-                    const matchedExisting = shouldPreserve
-                        ? this.matchExistingPaletteColor(
-                              device.ieeeAddr,
-                              request,
-                              getPhysicalState,
-                              priorCycleColors,
-                          )
-                        : undefined;
+                    const matchedExisting = this.matchExistingPaletteColor(
+                        device.ieeeAddr,
+                        request,
+                        getPhysicalState,
+                        priorCycleColors,
+                    );
                     if (matchedExisting !== undefined) {
-                        preselectedColor = matchedExisting;
-                        preservedDeviceIds.add(device.ieeeAddr);
+                        const enteringAccent =
+                            request.effectPaletteMode === "accent" &&
+                            priorPaletteModes.get(device.ieeeAddr) !== "accent";
+                        let shouldPreserve = true;
+                        if (enteringAccent) {
+                            const preserveChance =
+                                PALETTE_ACCENT_PRESERVE_CHANCES[
+                                    accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
+                                ]!;
+                            accentCandidateIndex += 1;
+                            shouldPreserve = randomFn() < preserveChance;
+                        }
+                        if (shouldPreserve) {
+                            preselectedColor = matchedExisting;
+                            preservedDeviceIds.add(device.ieeeAddr);
+                        } else {
+                            const accentColor = this.selectAccentPaletteColor(request, randomFn);
+                            if (accentColor !== undefined) {
+                                preselectedColor = accentColor;
+                                preservedDeviceIds.add(device.ieeeAddr);
+                            }
+                        }
                     } else if (!targetGroup) {
                         preselectedColor = this.selectAreaAwareSingleColor(
                             device,
@@ -1450,20 +1485,21 @@ export class EffectExecutor {
                 const syncedColors = syncedPlans
                     .map((plan) => plan.selectedColor)
                     .filter((color): color is NormalizedColor => color !== undefined);
-                // Put bulbs that already matched the palette first so distinct-start deduplication
-                // preserves their current colours and only shifts newly joining / colliding bulbs.
-                const orderedNonSynced = [
-                    ...nonSyncedPlans.filter((plan) => preservedDeviceIds.has(plan.deviceId)),
-                    ...nonSyncedPlans.filter((plan) => !preservedDeviceIds.has(plan.deviceId)),
-                ];
-                const adjustedNonSynced = this.buildDistinctStartColors(
-                    orderedNonSynced,
+                // Keep preserved and accent-shifted bulbs locked to their chosen colours; only
+                // deduplicate newly joining / unpreserved bulbs against them.
+                const lockedPlans = nonSyncedPlans.filter((plan) => preservedDeviceIds.has(plan.deviceId));
+                const unlockedPlans = nonSyncedPlans.filter((plan) => !preservedDeviceIds.has(plan.deviceId));
+                const lockedColors = lockedPlans
+                    .map((plan) => plan.selectedColor)
+                    .filter((color): color is NormalizedColor => color !== undefined);
+                const adjustedUnlocked = this.buildDistinctStartColors(
+                    unlockedPlans,
                     request,
                     randomFn,
-                    [...this.cycleColors.values(), ...syncedColors],
-                    syncedColors,
+                    [...this.cycleColors.values(), ...syncedColors, ...lockedColors],
+                    [...syncedColors, ...lockedColors],
                 );
-                const adjustedById = new Map(adjustedNonSynced.map((plan) => [plan.deviceId, plan]));
+                const adjustedById = new Map(adjustedUnlocked.map((plan) => [plan.deviceId, plan]));
                 for (let index = 0; index < resolvedPlans.length; index += 1) {
                     const updated = adjustedById.get(resolvedPlans[index]!.deviceId);
                     if (updated) {
