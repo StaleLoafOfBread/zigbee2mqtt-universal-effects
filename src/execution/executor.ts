@@ -15,7 +15,7 @@ import {
     GROUP_CYCLE_KEY_PREFIX,
     LIGHT_PROPERTY,
     LIGHT_STATES,
-    PALETTE_ACCENT_PRESERVE_CHANCE,
+    PALETTE_ACCENT_PRESERVE_CHANCES,
     STATE_TOLERANCES,
     SYNC_CYCLE_KEY_PREFIX,
 } from "../constants/index.js";
@@ -1358,6 +1358,7 @@ export class EffectExecutor {
             const syncedPlans: ResolvedEffectPlan[] = [];
             const nonSyncedPlans: ResolvedEffectPlan[] = [];
             const preservedDeviceIds = new Set<string>();
+            let accentCandidateIndex = 0;
 
             for (const device of availableDevices) {
                 const capabilities = this.getCapabilities(device, availableGroups, now);
@@ -1383,9 +1384,18 @@ export class EffectExecutor {
                             randomFn,
                         );
                 } else if (preselectedColor === undefined) {
-                    const shouldPreserve =
-                        request.effectPaletteMode !== "accent" ||
-                        randomFn() < PALETTE_ACCENT_PRESERVE_CHANCE;
+                    let shouldPreserve = true;
+                    if (request.effectPaletteMode === "accent") {
+                        const preserveChance =
+                            PALETTE_ACCENT_PRESERVE_CHANCES[
+                                Math.min(
+                                    accentCandidateIndex,
+                                    PALETTE_ACCENT_PRESERVE_CHANCES.length - 1,
+                                )
+                            ]!;
+                        accentCandidateIndex += 1;
+                        shouldPreserve = randomFn() < preserveChance;
+                    }
                     const matchedExisting = shouldPreserve
                         ? this.matchExistingPaletteColor(
                               device.ieeeAddr,
