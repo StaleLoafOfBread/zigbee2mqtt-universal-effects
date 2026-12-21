@@ -105,12 +105,13 @@ function resolveInitialDwellMs(cycle: ActivePaletteCycle): number | undefined {
     if (cycle.minuteDwellMs !== undefined) {
         return undefined;
     }
+    const minInitialDwellMs = Math.min(cycle.timing.minDwellMs, EFFECT_CYCLE_TIMING.INITIAL_MIN_DWELL_MS);
     const maxInitialDwellMs = Math.max(
-        cycle.timing.minDwellMs,
+        minInitialDwellMs,
         Math.min(cycle.timing.maxDwellMs, EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS),
     );
     return Math.round(
-        randomBetween(cycle.timing.minDwellMs, maxInitialDwellMs, cycle.randomFn) /
+        randomBetween(minInitialDwellMs, maxInitialDwellMs, cycle.randomFn) /
             cycle.speedFactor,
     );
 }

@@ -459,8 +459,10 @@ describe("Animated palette effects", () => {
             },
         });
 
-        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(60);
-        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MIN_DWELL_MS);
+        expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(
+            EFFECT_CYCLE_TIMING.INITIAL_MIN_DWELL_MS / 1000,
+        );
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.INITIAL_MIN_DWELL_MS);
         expect(picks).toBe(1);
         expect(ticks).toBe(0);
         expect(scheduler.getTiming("0x01")!.dwellSeconds).toBe(
@@ -1074,7 +1076,7 @@ describe("Animated palette effects", () => {
         expect(startB).toEqual(startA);
 
         // One shared timer tick advances both bulbs to the same colour with the same transition.
-        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS);
         expect(transport.commands).toHaveLength(4);
         const stepA = transport.commands.find((cmd, idx) => idx >= 2 && cmd.targetId === bulbA.ieeeAddr)!;
         const stepB = transport.commands.find((cmd, idx) => idx >= 2 && cmd.targetId === bulbB.ieeeAddr)!;
@@ -1418,7 +1420,7 @@ describe("Animated palette effects", () => {
 
         const timing = scheduler.getTiming("0x01");
         expect(timing).toBeDefined();
-        expect(timing!.dwellSeconds).toBe(Math.round(EFFECT_CYCLE_TIMING.MIN_DWELL_MS / 1000));
+        expect(timing!.dwellSeconds).toBe(Math.round(EFFECT_CYCLE_TIMING.INITIAL_MIN_DWELL_MS / 1000));
         expect(timing!.transitionSeconds).toBe(
             Math.round((EFFECT_CYCLE_TIMING.MIN_TRANSITION_SECONDS + EFFECT_CYCLE_TIMING.MAX_TRANSITION_SECONDS) / 2),
         );
