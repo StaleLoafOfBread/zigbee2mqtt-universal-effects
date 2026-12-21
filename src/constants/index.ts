@@ -288,6 +288,7 @@ export const EFFECT_CYCLE_ATTRIBUTES = {
     DWELL_SECONDS: "effect_dwell_seconds",
     TRANSITION_SECONDS: "effect_transition_seconds",
     NEXT_CHANGE: "effect_next_change",
+    PALETTE_MODE: "effect_palette_mode",
 } as const;
 
 export const EFFECT_CYCLE_TIMING = {

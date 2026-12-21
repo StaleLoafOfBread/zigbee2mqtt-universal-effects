@@ -267,6 +267,7 @@ export class UniversalLightEffectsExtension {
             message[EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS] = timing?.dwellSeconds ?? null;
             message[EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS] = timing?.transitionSeconds ?? null;
             message[EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE] = timing?.nextChangeAt ?? null;
+            message[EFFECT_CYCLE_ATTRIBUTES.PALETTE_MODE] = timing?.paletteMode ?? null;
         } catch (error) {
             // Zigbee2MQTT calls this inside its own publish path, so letting a throw escape would
             // abort the state publication; report it and let the unnormalized payload through.

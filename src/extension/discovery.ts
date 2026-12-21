@@ -121,7 +121,8 @@ export function patchLightDiscoveryMessage(
               json_attributes_template:
                   `{{ {'${EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS}': value_json.${EFFECT_CYCLE_ATTRIBUTES.DWELL_SECONDS} | default(none), ` +
                   `'${EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS}': value_json.${EFFECT_CYCLE_ATTRIBUTES.TRANSITION_SECONDS} | default(none), ` +
-                  `'${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE}': value_json.${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE} | default(none)} | tojson }}`,
+                  `'${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE}': value_json.${EFFECT_CYCLE_ATTRIBUTES.NEXT_CHANGE} | default(none), ` +
+                  `'${EFFECT_CYCLE_ATTRIBUTES.PALETTE_MODE}': value_json.${EFFECT_CYCLE_ATTRIBUTES.PALETTE_MODE} | default(none)} | tojson }}`,
           }
         : {};
 

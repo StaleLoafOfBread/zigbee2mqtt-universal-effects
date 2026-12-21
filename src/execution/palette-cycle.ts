@@ -3,6 +3,7 @@ import type {DiagnosticLogger} from "../diagnostics/logger.js";
 import {colorsApproximatelyMatch, rgbTupleToNormalizedColor} from "../core/resolution/color.js";
 import type {
     EffectMode,
+    EffectPaletteMode,
     NormalizedColor,
     PaletteCycleTiming,
     RgbTuple,
@@ -34,6 +35,7 @@ export interface PaletteCycleStartOptions {
     readonly palette: readonly RgbTuple[];
     readonly initialColor?: NormalizedColor;
     readonly mode?: EffectMode;
+    readonly paletteMode?: EffectPaletteMode;
     readonly speed?: number;
     readonly timing?: PaletteCycleTiming;
     /**
@@ -56,6 +58,7 @@ export interface PaletteCycleTimingInfo {
     readonly dwellSeconds: number;
     readonly transitionSeconds: number;
     readonly nextChangeAt: string;
+    readonly paletteMode: EffectPaletteMode;
 }
 
 interface ActivePaletteCycle {
@@ -63,6 +66,7 @@ interface ActivePaletteCycle {
     readonly effectName: UniversalEffectName;
     readonly palette: readonly NormalizedColor[];
     readonly mode: EffectMode;
+    readonly paletteMode: EffectPaletteMode;
     readonly speedFactor: number;
     readonly minuteDwellMs?: number;
     readonly timing: PaletteCycleTiming;
@@ -278,6 +282,7 @@ export class PaletteCycleScheduler {
             dwellSeconds: cycle.dwellSeconds,
             transitionSeconds: cycle.transitionSeconds,
             nextChangeAt: cycle.nextChangeAt,
+            paletteMode: cycle.paletteMode,
         };
     }
 
@@ -303,6 +308,7 @@ export class PaletteCycleScheduler {
             effectName: options.effectName,
             palette: paletteColors,
             mode: options.mode ?? "random",
+            paletteMode: options.paletteMode ?? "pure",
             speedFactor,
             minuteDwellMs: resolveMinuteDwellMs(options.speed),
             timing,
