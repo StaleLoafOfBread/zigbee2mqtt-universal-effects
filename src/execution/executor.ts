@@ -726,10 +726,15 @@ export class EffectExecutor {
 
             this.cycleBrightnessOverrides.delete(plan.deviceId);
             this.rememberCycleColor(plan.deviceId, plan.selectedColor);
+            const isMain =
+                getUserDeviceOverride(
+                    {deviceId: plan.deviceId, friendlyName: plan.friendlyName},
+                    this.deps.config,
+                )?.main_bulb === true;
             this.paletteCycles.start({
                 deviceId: plan.deviceId,
                 effectName: plan.requestedEffect,
-                palette: resolveEffectCyclePalette(effectDef, request),
+                palette: this.resolveDeviceCyclePalette(effectDef, request, isMain),
                 initialColor: plan.selectedColor,
                 mode: request.effectMode ?? effectDef.paletteCycle?.defaultMode,
                 paletteMode: request.effectPaletteMode ?? "pure",
@@ -955,7 +960,14 @@ export class EffectExecutor {
         }
 
         const cycleKey = `${SYNC_CYCLE_KEY_PREFIX}${syncId}`;
-        const palette = resolveEffectCyclePalette(effectDef, request);
+        const isMain = syncPlans.some(
+            (plan) =>
+                getUserDeviceOverride(
+                    {deviceId: plan.deviceId, friendlyName: plan.friendlyName},
+                    this.deps.config,
+                )?.main_bulb === true,
+        );
+        const palette = this.resolveDeviceCyclePalette(effectDef, request, isMain);
         const existingSync = this.syncCycles.get(syncId);
 
         // Join an already-running sync schedule without resetting its timer so all members stay
@@ -1264,6 +1276,21 @@ export class EffectExecutor {
                 this.deps.config,
             )?.main_bulb === true
         );
+    }
+
+    private resolveDeviceCyclePalette(
+        effectDef: EffectDefinition,
+        request: EffectRequestParameters,
+        isMainBulb: boolean,
+    ): readonly RgbTuple[] {
+        const palette = resolveEffectCyclePalette(effectDef, request);
+        if (request.effectPaletteMode === "accent" && isMainBulb) {
+            const accentOnly = palette.filter(isAccentSlot);
+            if (accentOnly.length > 0) {
+                return accentOnly;
+            }
+        }
+        return palette;
     }
 
     private selectAccentPaletteColor(

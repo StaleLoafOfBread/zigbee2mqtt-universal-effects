@@ -2016,4 +2016,74 @@ describe("Animated palette effects", () => {
 
         executor.cancelEffectCycle();
     });
+
+    it("keeps non-synced and synced main_bulb devices on gold/white throughout accent mode", async () => {
+        const mainBulb = createNewHueBulb("0x01", "Main Lamp");
+        const tallCenter = createNewHueBulb("0x02", "Tall Lamp Center");
+        const tallOuter = createNewHueBulb("0x03", "Tall Lamp Outer 01");
+        const group = createMockGroup(22, "Tall Lamp", [tallCenter, tallOuter]);
+        const palette: readonly [number, number, number][] = [
+            [148, 27, 12],
+            [235, 177, 19], // gold
+            [0, 86, 45],
+        ];
+        const gold = {format: "rgb", value: {r: 235, g: 177, b: 19}} as const;
+        const accentReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "accent",
+            effect_color: palette,
+        })!;
+        const pureReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "pure",
+            effect_color: palette,
+        })!;
+
+        const runtime = createMockRuntime([mainBulb, tallCenter, tallOuter], [group]);
+        const transport = new RecordingTransport();
+        const executor = new EffectExecutor({
+            zigbee: runtime.zigbee,
+            state: runtime.state,
+            config: validateConfig({
+                palette_selection: {strategy: "first"},
+                sync_groups: {
+                    tall_lamp: ["Tall Lamp Center", "Tall Lamp Outer 01"],
+                },
+                device_overrides: {
+                    "Main Lamp": {main_bulb: true},
+                    "Tall Lamp Center": {main_bulb: true},
+                    "Tall Lamp Outer 01": {main_bulb: true},
+                },
+            }),
+            stateStore: new LogicalStateStore(),
+            transport,
+            diagnostics: new DiagnosticLogger(runtime.logger, "info"),
+        });
+
+        await executor.execute(mainBulb, accentReq, {randomFn: ZERO_RANDOM});
+        await executor.execute(group, accentReq, {randomFn: ZERO_RANDOM});
+        expect(executor.getCycleTiming(mainBulb)?.paletteMode).toBe("accent");
+        expect(executor.getCycleTiming(tallCenter)?.paletteMode).toBe("accent");
+
+        // Advancing through initial and full dwell ticks must not move any main_bulb off gold.
+        transport.commands.length = 0;
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.INITIAL_MAX_DWELL_MS);
+        await vi.advanceTimersByTimeAsync(EFFECT_CYCLE_TIMING.MAX_DWELL_MS);
+        expect(transport.commands).toHaveLength(0);
+        expect(executor.getCycleTiming(mainBulb)?.paletteMode).toBe("accent");
+        expect(executor.getCycleTiming(tallCenter)?.paletteMode).toBe("accent");
+
+        // Switching back to pure still shifts them off gold.
+        for (const bulb of [mainBulb, tallCenter, tallOuter]) {
+            runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: gold.value});
+        }
+        const pureMainReport = await executor.execute(mainBulb, pureReq, {randomFn: ZERO_RANDOM});
+        const pureGroupReport = await executor.execute(group, pureReq, {randomFn: ZERO_RANDOM});
+        expect(pureMainReport.resolvedPlans[0]?.selectedColor).not.toEqual(gold);
+        for (const plan of pureGroupReport.resolvedPlans) {
+            expect(plan.selectedColor).not.toEqual(gold);
+        }
+
+        executor.cancelEffectCycle();
+    });
 });
