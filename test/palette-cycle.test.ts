@@ -1771,4 +1771,76 @@ describe("Animated palette effects", () => {
 
         scheduler.cancelAll();
     });
+
+    it("shifts accent bulbs off gold/white on accent-to-pure swap (100% first, 75% rest)", async () => {
+        const bulbA = createNewHueBulb("0x01", "Living Room Ceiling 01");
+        const bulbB = createNewHueBulb("0x02", "Living Room Ceiling 02");
+        const bulbC = createNewHueBulb("0x03", "Living Room Ceiling 03");
+        const group = createMockGroup(10, "Living Room", [bulbA, bulbB, bulbC]);
+        const palette: readonly [number, number, number][] = [
+            [148, 27, 12], // red
+            [235, 177, 19], // gold
+            [0, 86, 45], // green
+            [17, 58, 99], // blue
+        ];
+        const accentReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "accent",
+            effect_color: palette,
+        })!;
+        const pureReq = parseEffectRequest({
+            effect: "prism",
+            effect_palette_mode: "pure",
+            effect_color: palette,
+        })!;
+        const gold = {r: 235, g: 177, b: 19};
+
+        // Case 1: randomFn = 0.24 (< 0.25 preserve threshold)
+        // 1st accent bulb must still switch off gold (0% preserve / 100% change);
+        // 2nd & 3rd accent bulbs preserve gold (25% preserve).
+        {
+            const runtime = createMockRuntime([bulbA, bulbB, bulbC], [group]);
+            const transport = new RecordingTransport();
+            const executor = createExecutor(runtime, transport);
+
+            for (const bulb of [bulbA, bulbB, bulbC]) {
+                runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: gold});
+            }
+            // Start all 3 cycles explicitly on gold in accent mode.
+            await executor.execute(group, accentReq, {randomFn: () => 0.0});
+            await executor.execute(group, accentReq, {randomFn: () => 0.0});
+            transport.commands.length = 0;
+
+            const report = await executor.execute(group, pureReq, {randomFn: () => 0.24});
+            const selectedByDevice = new Map(report.resolvedPlans.map((plan) => [plan.deviceId, plan.selectedColor]));
+            expect(selectedByDevice.get(bulbA.ieeeAddr)).not.toEqual({format: "rgb", value: gold});
+            expect(selectedByDevice.get(bulbB.ieeeAddr)).toEqual({format: "rgb", value: gold});
+            expect(selectedByDevice.get(bulbC.ieeeAddr)).toEqual({format: "rgb", value: gold});
+
+            executor.cancelEffectCycle();
+        }
+
+        // Case 2: randomFn = 0.26 (> 0.25 preserve threshold)
+        // All 3 accent bulbs switch off gold to non-accent colours.
+        {
+            const runtime = createMockRuntime([bulbA, bulbB, bulbC], [group]);
+            const transport = new RecordingTransport();
+            const executor = createExecutor(runtime, transport);
+
+            for (const bulb of [bulbA, bulbB, bulbC]) {
+                runtime.physicalStates.set(bulb.ieeeAddr, {state: "ON", color: gold});
+            }
+            await executor.execute(group, accentReq, {randomFn: () => 0.0});
+            await executor.execute(group, accentReq, {randomFn: () => 0.0});
+            transport.commands.length = 0;
+
+            const report = await executor.execute(group, pureReq, {randomFn: () => 0.26});
+            const selectedByDevice = new Map(report.resolvedPlans.map((plan) => [plan.deviceId, plan.selectedColor]));
+            expect(selectedByDevice.get(bulbA.ieeeAddr)).not.toEqual({format: "rgb", value: gold});
+            expect(selectedByDevice.get(bulbB.ieeeAddr)).not.toEqual({format: "rgb", value: gold});
+            expect(selectedByDevice.get(bulbC.ieeeAddr)).not.toEqual({format: "rgb", value: gold});
+
+            executor.cancelEffectCycle();
+        }
+    });
 });

@@ -17,6 +17,7 @@ import {
     LIGHT_PROPERTY,
     LIGHT_STATES,
     PALETTE_ACCENT_PRESERVE_CHANCES,
+    PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES,
     STATE_TOLERANCES,
     SYNC_CYCLE_KEY_PREFIX,
 } from "../constants/index.js";
@@ -165,6 +166,10 @@ interface PendingSyncColor {
     readonly palette: readonly RgbTuple[];
     readonly color: NormalizedColor;
     refs: number;
+}
+
+function isNormalizedAccentColor(color: NormalizedColor): boolean {
+    return color.format === "rgb" && isAccentSlot([color.value.r, color.value.g, color.value.b]);
 }
 
 function cyclePalettesMatch(left: readonly RgbTuple[], right: readonly RgbTuple[]): boolean {
@@ -1271,6 +1276,27 @@ export class EffectExecutor {
         return normalizeCyclePalette(accentColors)[index];
     }
 
+    private selectNonAccentPaletteColor(
+        request: EffectRequestParameters,
+        areaColors: readonly NormalizedColor[],
+        globalColors: readonly NormalizedColor[],
+        randomFn: () => number,
+    ): NormalizedColor | undefined {
+        const effectDef = getEffectDefinition(request.effect, this.deps.effectDefinitions);
+        if (!effectDef) {
+            return undefined;
+        }
+        const nonAccentColors = resolveEffectCyclePalette(effectDef, request).filter(
+            (color) => !isAccentSlot(color),
+        );
+        if (nonAccentColors.length === 0) {
+            return undefined;
+        }
+        const palette = normalizeCyclePalette(nonAccentColors);
+        const candidates = palette.map((_, index) => index);
+        return palette[pickLeastUsedIndex(palette, candidates, areaColors, globalColors, randomFn)];
+    }
+
     private matchExistingPaletteColor(
         deviceId: string,
         request: EffectRequestParameters,
@@ -1388,6 +1414,7 @@ export class EffectExecutor {
             const nonSyncedPlans: ResolvedEffectPlan[] = [];
             const preservedDeviceIds = new Set<string>();
             let accentCandidateIndex = 0;
+            let pureFromAccentIndex = 0;
 
             for (const device of availableDevices) {
                 const capabilities = this.getCapabilities(device, availableGroups, now);
@@ -1423,24 +1450,57 @@ export class EffectExecutor {
                         const enteringAccent =
                             request.effectPaletteMode === "accent" &&
                             priorPaletteModes.get(device.ieeeAddr) !== "accent";
-                        let shouldPreserve = true;
+                        const leavingAccent =
+                            (request.effectPaletteMode ?? "pure") === "pure" &&
+                            priorPaletteModes.get(device.ieeeAddr) === "accent" &&
+                            isNormalizedAccentColor(matchedExisting);
                         if (enteringAccent) {
                             const preserveChance =
                                 PALETTE_ACCENT_PRESERVE_CHANCES[
                                     accentCandidateIndex % PALETTE_ACCENT_PRESERVE_CHANCES.length
                                 ]!;
                             accentCandidateIndex += 1;
-                            shouldPreserve = randomFn() < preserveChance;
-                        }
-                        if (shouldPreserve) {
+                            if (randomFn() < preserveChance) {
+                                preselectedColor = matchedExisting;
+                                preservedDeviceIds.add(device.ieeeAddr);
+                            } else {
+                                const accentColor = this.selectAccentPaletteColor(request, randomFn);
+                                if (accentColor !== undefined) {
+                                    preselectedColor = accentColor;
+                                    preservedDeviceIds.add(device.ieeeAddr);
+                                }
+                            }
+                        } else if (leavingAccent) {
+                            const preserveChance =
+                                PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES[
+                                    Math.min(
+                                        pureFromAccentIndex,
+                                        PALETTE_PURE_FROM_ACCENT_PRESERVE_CHANCES.length - 1,
+                                    )
+                                ]!;
+                            pureFromAccentIndex += 1;
+                            if (randomFn() < preserveChance) {
+                                preselectedColor = matchedExisting;
+                                preservedDeviceIds.add(device.ieeeAddr);
+                            } else {
+                                const areaColors = [...syncedPlans, ...nonSyncedPlans]
+                                    .map((plan) => plan.selectedColor)
+                                    .filter((color): color is NormalizedColor => color !== undefined);
+                                const globalColors = [...this.cycleColors.values(), ...areaColors];
+                                const nonAccentColor = this.selectNonAccentPaletteColor(
+                                    request,
+                                    areaColors,
+                                    globalColors,
+                                    randomFn,
+                                );
+                                if (nonAccentColor !== undefined) {
+                                    preselectedColor = nonAccentColor;
+                                    preservedDeviceIds.add(device.ieeeAddr);
+                                }
+                            }
+                        } else {
                             preselectedColor = matchedExisting;
                             preservedDeviceIds.add(device.ieeeAddr);
-                        } else {
-                            const accentColor = this.selectAccentPaletteColor(request, randomFn);
-                            if (accentColor !== undefined) {
-                                preselectedColor = accentColor;
-                                preservedDeviceIds.add(device.ieeeAddr);
-                            }
                         }
                     } else if (!targetGroup) {
                         preselectedColor = this.selectAreaAwareSingleColor(
