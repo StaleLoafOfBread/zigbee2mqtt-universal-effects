@@ -35,9 +35,9 @@ export const PALETTE_ACCENT_RGB = {
 
 /**
  * Per-bulb probability of keeping an existing palette colour when switching into `accent` mode,
- * indexed by bulb order in the request (100% switch, 75% switch, then 50% switch for the rest).
+ * indexed by bulb order in the request (100% switch on the first bulb, then 75% for the rest).
  */
-export const PALETTE_ACCENT_PRESERVE_CHANCES = [0, 0.25, 0.5] as const;
+export const PALETTE_ACCENT_PRESERVE_CHANCES = [0, 0.25] as const;
 
 /**
  * Tolerances for recognizing existing white/gold palette entries. The patriotic off-white stripe
