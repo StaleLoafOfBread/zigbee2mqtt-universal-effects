@@ -34,6 +34,12 @@ export const PALETTE_ACCENT_RGB = {
 } as const satisfies Record<(typeof PALETTE_ACCENTS)[number], readonly [number, number, number]>;
 
 /**
+ * Probability of keeping a bulb's existing palette colour when switching into `accent` mode.
+ * The remaining chance re-picks from the accent palette so some lights shift to white/gold immediately.
+ */
+export const PALETTE_ACCENT_PRESERVE_CHANCE = 0.5;
+
+/**
  * Tolerances for recognizing existing white/gold palette entries. The patriotic off-white stripe
  * counts as white, and the legacy gold/amber palette entries count as gold.
  */

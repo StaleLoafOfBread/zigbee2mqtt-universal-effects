@@ -15,6 +15,7 @@ import {
     GROUP_CYCLE_KEY_PREFIX,
     LIGHT_PROPERTY,
     LIGHT_STATES,
+    PALETTE_ACCENT_PRESERVE_CHANCE,
     STATE_TOLERANCES,
     SYNC_CYCLE_KEY_PREFIX,
 } from "../constants/index.js";
@@ -1382,12 +1383,17 @@ export class EffectExecutor {
                             randomFn,
                         );
                 } else if (preselectedColor === undefined) {
-                    const matchedExisting = this.matchExistingPaletteColor(
-                        device.ieeeAddr,
-                        request,
-                        getPhysicalState,
-                        priorCycleColors,
-                    );
+                    const shouldPreserve =
+                        request.effectPaletteMode !== "accent" ||
+                        randomFn() < PALETTE_ACCENT_PRESERVE_CHANCE;
+                    const matchedExisting = shouldPreserve
+                        ? this.matchExistingPaletteColor(
+                              device.ieeeAddr,
+                              request,
+                              getPhysicalState,
+                              priorCycleColors,
+                          )
+                        : undefined;
                     if (matchedExisting !== undefined) {
                         preselectedColor = matchedExisting;
                         preservedDeviceIds.add(device.ieeeAddr);
